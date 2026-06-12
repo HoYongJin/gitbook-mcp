@@ -1,0 +1,28 @@
+{
+  "name": "gitbook-mcp",
+  "version": "0.1.0",
+  "description": "Minimal MCP server wrapping the official @gitbook/api client (read + change-request write).",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "node --experimental-strip-types src/server.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@gitbook/api": "^0.183.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "typescript": "5.7.3"
+  },
+  "bin": {
+    "gitbook-mcp": "dist/server.js"
+  }
+}
