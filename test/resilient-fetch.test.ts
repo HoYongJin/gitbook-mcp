@@ -1,0 +1,109 @@
+import { describe, it, expect, vi } from "vitest";
+import { createResilientFetch } from "../src/gitbook/resilient-fetch.js";
+
+function resp(status: number, headers?: Record<string, string>): Response {
+  return new Response(null, { status, headers });
+}
+
+/** Build a resilient fetch with deterministic seams (no real timers/randomness). */
+function build(
+  fetchImpl: typeof fetch,
+  opts: Partial<Parameters<typeof createResilientFetch>[0]> = {},
+) {
+  const sleep = vi.fn(async () => {});
+  const f = createResilientFetch({
+    timeoutMs: 30_000,
+    maxRetries: 5,
+    fetchImpl,
+    sleepImpl: sleep,
+    randomImpl: () => 0.5,
+    nowMsImpl: () => 1_000_000,
+    ...opts,
+  });
+  return { f, sleep };
+}
+
+describe("createResilientFetch", () => {
+  it("returns immediately on success (single call)", async () => {
+    const fetchImpl = vi.fn(async () => resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/");
+    expect(r.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("retries on 5xx then succeeds", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(resp(500)).mockResolvedValueOnce(resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/");
+    expect(r.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(sleep).toHaveBeenCalledWith(250); // 0.5 * min(30000, 500*2^0)
+  });
+
+  it("does NOT retry on 4xx (deterministic client error)", async () => {
+    const fetchImpl = vi.fn(async () => resp(400));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/");
+    expect(r.status).toBe(400);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("honors Retry-After (seconds) on 429", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(resp(429, { "retry-after": "2" }))
+      .mockResolvedValueOnce(resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    await f("https://x/");
+    expect(sleep).toHaveBeenCalledWith(2000);
+  });
+
+  it("honors X-RateLimit-Reset (epoch seconds) on 429", async () => {
+    // now = 1_000_000 ms = 1000s; reset at 1005s ⇒ 5000ms wait.
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(resp(429, { "x-ratelimit-reset": "1005" }))
+      .mockResolvedValueOnce(resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    await f("https://x/");
+    expect(sleep).toHaveBeenCalledWith(5000);
+  });
+
+  it("gives up after maxRetries on persistent 5xx and returns the last response", async () => {
+    const fetchImpl = vi.fn(async () => resp(503));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch, { maxRetries: 2 });
+    const r = await f("https://x/");
+    expect(r.status).toBe(503);
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // initial + 2 retries
+    expect(sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries transport/timeout errors then succeeds", async () => {
+    const abort = Object.assign(new Error("timeout"), { name: "AbortError" });
+    const fetchImpl = vi.fn().mockRejectedValueOnce(abort).mockResolvedValueOnce(resp(200));
+    const { f } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/");
+    expect(r.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does NOT retry when the caller aborts", async () => {
+    const abort = Object.assign(new Error("aborted"), { name: "AbortError" });
+    const fetchImpl = vi.fn().mockRejectedValue(abort);
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    await expect(f("https://x/", { signal: AbortSignal.abort() })).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("throws after exhausting retries on persistent transport error", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    const { f } = build(fetchImpl as unknown as typeof fetch, { maxRetries: 1 });
+    await expect(f("https://x/")).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});

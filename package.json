@@ -1,28 +1,65 @@
 {
   "name": "gitbook-mcp",
-  "version": "0.1.0",
-  "description": "Minimal MCP server wrapping the official @gitbook/api client (read + change-request write).",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "dev": "node --experimental-strip-types src/server.ts"
-  },
-  "keywords": [],
+  "version": "1.0.0",
+  "description": "Model Context Protocol server for GitBook — read content and drive a change-request write workflow over stdio or streamable HTTP.",
+  "keywords": [
+    "gitbook",
+    "mcp",
+    "model-context-protocol",
+    "modelcontextprotocol",
+    "claude",
+    "documentation"
+  ],
+  "license": "MIT",
   "author": "",
-  "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "gitbook-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && shx chmod +x dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "start": "node dist/index.js",
+    "dev": "npm run build && node dist/index.js",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test"
+  },
   "dependencies": {
     "@gitbook/api": "^0.183.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "express": "^5.2.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
     "@types/node": "^25.9.3",
-    "typescript": "5.7.3"
+    "@vitest/coverage-v8": "^4.1.8",
+    "eslint": "^10.4.1",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.8.4",
+    "shx": "^0.4.0",
+    "typescript": "5.7.3",
+    "typescript-eslint": "^8.61.0",
+    "vitest": "^4.1.8"
   },
-  "bin": {
-    "gitbook-mcp": "dist/server.js"
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

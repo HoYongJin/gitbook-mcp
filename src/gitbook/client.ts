@@ -1,0 +1,181 @@
+import { GitBookAPI } from "@gitbook/api";
+import type {
+  ChangeRequest,
+  Comment,
+  ContentImportRun,
+  Organization,
+  RevisionPage,
+  SearchPageResult,
+  SearchSpaceResult,
+  Space,
+  User,
+} from "@gitbook/api";
+import type { Config } from "../config.js";
+import type { Logger } from "../logger.js";
+import { SERVER_VERSION } from "../version.js";
+import { createResilientFetch } from "./resilient-fetch.js";
+
+/** A single page of a cursor-paginated GitBook list. */
+export interface Page<T> {
+  readonly items: T[];
+  /** Opaque cursor for the next page; absent on the last page. */
+  readonly nextCursor: string | undefined;
+}
+
+export interface ListParams {
+  limit?: number;
+  cursor?: string;
+}
+
+export interface ImportContentParams {
+  orgId: string;
+  spaceId: string;
+  sourceUrl: string;
+  changeRequestId?: string;
+  pageId?: string;
+  enhance?: boolean;
+}
+
+export type PageFormat = "markdown" | "document";
+
+/**
+ * Thin, typed, resilient wrapper over @gitbook/api. Exposes only the domain
+ * operations the MCP tools need, normalizes cursor pagination, and centralizes
+ * the namespace gotchas (import runs live on the SINGULAR `org`; list/search on
+ * the PLURAL `orgs`). Inject a mock in tests.
+ */
+export class GitBookClient {
+  private readonly api: GitBookAPI;
+
+  constructor(
+    config: Config,
+    logger: Logger,
+    /** Test seam: override the underlying client (e.g. a stub). */
+    api?: GitBookAPI,
+  ) {
+    this.api =
+      api ??
+      new GitBookAPI({
+        authToken: config.token,
+        endpoint: config.endpoint,
+        userAgent: `${config.userAgent}/${SERVER_VERSION}`,
+        // The 0.183 client wraps `serviceBinding.fetch`; injecting our
+        // resilient fetch here gives retries+timeouts to every method.
+        serviceBinding: {
+          fetch: createResilientFetch({
+            timeoutMs: config.request.timeoutMs,
+            maxRetries: config.request.maxRetries,
+            logger: logger.child({ component: "gitbook-fetch" }),
+          }),
+        },
+      });
+  }
+
+  // ── reads ──────────────────────────────────────────────────────────────────
+
+  async getAuthenticatedUser(): Promise<User> {
+    return (await this.api.user.getAuthenticatedUser()).data;
+  }
+
+  async listOrganizations(params: ListParams = {}): Promise<Page<Organization>> {
+    const res = await this.api.orgs.listOrganizationsForAuthenticatedUser({
+      limit: params.limit,
+      page: params.cursor,
+    });
+    return { items: res.data.items, nextCursor: res.data.next?.page };
+  }
+
+  async listSpaces(orgId: string, params: ListParams = {}): Promise<Page<Space>> {
+    const res = await this.api.orgs.listSpacesInOrganizationById(orgId, {
+      limit: params.limit,
+      page: params.cursor,
+    });
+    return { items: res.data.items, nextCursor: res.data.next?.page };
+  }
+
+  async getSpace(spaceId: string): Promise<Space> {
+    return (await this.api.spaces.getSpaceById(spaceId)).data;
+  }
+
+  /** Page tree of the space's current revision. NOT paginated (no cursor). */
+  async listPages(spaceId: string): Promise<RevisionPage[]> {
+    return (await this.api.spaces.listPages(spaceId)).data.pages;
+  }
+
+  async getPage(spaceId: string, pageId: string, format: PageFormat): Promise<RevisionPage> {
+    return (await this.api.spaces.getPageById(spaceId, pageId, { format })).data;
+  }
+
+  async searchOrganization(
+    orgId: string,
+    query: string,
+    params: ListParams = {},
+  ): Promise<Page<SearchSpaceResult>> {
+    const res = await this.api.orgs.searchOrganizationContent(orgId, {
+      query,
+      limit: params.limit,
+      page: params.cursor,
+    });
+    return { items: res.data.items, nextCursor: res.data.next?.page };
+  }
+
+  async searchSpace(
+    spaceId: string,
+    query: string,
+    params: ListParams = {},
+  ): Promise<Page<SearchPageResult>> {
+    const res = await this.api.spaces.searchSpaceContent(spaceId, {
+      query,
+      limit: params.limit,
+      page: params.cursor,
+    });
+    return { items: res.data.items, nextCursor: res.data.next?.page };
+  }
+
+  // ── writes (change-request workflow) ────────────────────────────────────────
+
+  async createChangeRequest(spaceId: string, subject?: string): Promise<ChangeRequest> {
+    return (await this.api.spaces.createChangeRequest(spaceId, subject ? { subject } : {})).data;
+  }
+
+  /**
+   * GitBook's content-write primitive. Import runs are async and live on the
+   * SINGULAR `org` namespace. Returns the initial ContentImportRun (status
+   * pending/in-progress); GitBook exposes no poll endpoint.
+   */
+  async importContent(params: ImportContentParams): Promise<ContentImportRun> {
+    return (
+      await this.api.org.startImportRun(params.orgId, {
+        // GitBook's `URL` type is a string alias; normalize + validate via URL().
+        source: { type: "website", url: new URL(params.sourceUrl).toString() },
+        target: {
+          space: params.spaceId,
+          changeRequest: params.changeRequestId,
+          page: params.pageId,
+        },
+        enhance: params.enhance ?? true,
+      })
+    ).data;
+  }
+
+  async commentOnChangeRequest(
+    spaceId: string,
+    changeRequestId: string,
+    markdown: string,
+    page?: string,
+  ): Promise<Comment> {
+    return (
+      await this.api.spaces.postCommentInChangeRequest(spaceId, changeRequestId, {
+        body: { markdown },
+        ...(page ? { page } : {}),
+      })
+    ).data;
+  }
+
+  async mergeChangeRequest(
+    spaceId: string,
+    changeRequestId: string,
+  ): Promise<{ revision: string; result: "merge" | "conflicts" }> {
+    return (await this.api.spaces.mergeChangeRequest(spaceId, changeRequestId)).data;
+  }
+}

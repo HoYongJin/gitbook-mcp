@@ -3,16 +3,28 @@
     "target": "ES2022",
     "lib": ["ES2022"],
     "types": ["node"],
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    // @gitbook/api 0.183 ships a .d.ts that re-exports with EXTENSIONLESS
+    // relative specifiers (`export * from './client'`). Under NodeNext those
+    // do not resolve and the whole client surface is silently dropped (no
+    // `.user`/`.spaces`/`.orgs`/`.org`, and named types missing). `Bundler`
+    // resolution accepts extensionless re-exports → full typing, no facade.
+    // `module: ESNext` still emits valid Node ESM. See README "Notes".
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "outDir": "dist",
     "rootDir": "src",
     "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
     "esModuleInterop": true,
-    "skipLibCheck": true,
-    "declaration": false,
-    "sourceMap": false,
-    "resolveJsonModule": true
+    "declaration": true,
+    "declarationMap": false,
+    "sourceMap": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "test"]
 }
