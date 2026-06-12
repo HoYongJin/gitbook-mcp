@@ -34,7 +34,11 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info("shutting down", { signal });
     try {
-      await running.close();
+      // Bound the close so a stuck transport still lets the process exit.
+      await Promise.race([
+        running.close(),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
     } catch (err) {
       logger.error("shutdown error", { error: err instanceof Error ? err.message : String(err) });
     }
@@ -42,6 +46,17 @@ async function main(): Promise<void> {
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+  // Last-resort diagnostics so a long-running server never dies silently.
+  process.on("unhandledRejection", (reason) => {
+    logger.error("unhandledRejection", {
+      error: reason instanceof Error ? (reason.stack ?? reason.message) : String(reason),
+    });
+  });
+  process.on("uncaughtException", (err) => {
+    logger.error("uncaughtException", { error: err.stack ?? err.message });
+    process.exit(1);
+  });
 }
 
 main().catch((err: unknown) => {

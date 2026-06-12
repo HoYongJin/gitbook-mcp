@@ -30,8 +30,10 @@ jobs:
       - run: npm run format:check
       - run: npm run build
       - run: npm test
-      # Catch generated-file / lockfile drift.
-      - name: Ensure clean working tree
+      # Guards tracked source against in-pipeline mutation (formatters, codegen)
+      # and lockfile drift. dist/ is gitignored and built fresh, so it is not
+      # (and cannot be) checked here.
+      - name: Ensure no tracked-file drift
         run: git diff --exit-code
 
   publish:

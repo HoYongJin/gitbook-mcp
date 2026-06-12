@@ -3,7 +3,7 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import type { Config } from "../config.js";
+import { ConfigError, type Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { createServer } from "../server.js";
 import type { RunningTransport } from "./stdio.js";
@@ -14,8 +14,8 @@ function jsonRpcError(res: Response, status: number, code: number, message: stri
   res.status(status).json({ jsonrpc: "2.0", error: { code, message }, id: null });
 }
 
-/** Constant-time string comparison that does not leak length. */
-function secretEquals(a: string, b: string): boolean {
+/** Constant-time string comparison that does not leak length. Exported for tests. */
+export function secretEquals(a: string, b: string): boolean {
   const ah = createHash("sha256").update(a).digest();
   const bh = createHash("sha256").update(b).digest();
   return timingSafeEqual(ah, bh);
@@ -31,14 +31,30 @@ function secretEquals(a: string, b: string): boolean {
  */
 export async function runHttp(config: Config, logger: Logger): Promise<RunningTransport> {
   const { host, port, authToken } = config.http;
+  const loopbackHosts = new Set(["127.0.0.1", "::1", "localhost", "[::1]"]);
+  const isLoopback = loopbackHosts.has(host);
   const allowedHosts = [
     `${host}:${port}`,
     `localhost:${port}`,
     `127.0.0.1:${port}`,
     `[::1]:${port}`,
   ];
+  const allowedOrigins = [
+    `http://${host}:${port}`,
+    `http://localhost:${port}`,
+    `http://127.0.0.1:${port}`,
+    `http://[::1]:${port}`,
+  ];
 
   if (!authToken) {
+    // Fail closed: an unauthenticated server reachable beyond loopback is a
+    // remote-write exposure (esp. with the change-request write tools).
+    if (!isLoopback) {
+      throw new ConfigError(
+        `Refusing to bind the HTTP transport to non-loopback host "${host}" without GITBOOK_HTTP_AUTH_TOKEN. ` +
+          `Set GITBOOK_HTTP_AUTH_TOKEN, or bind to 127.0.0.1.`,
+      );
+    }
     logger.warn(
       "HTTP transport has NO auth token (GITBOOK_HTTP_AUTH_TOKEN unset) — only safe on a trusted local interface",
       { host, port },
@@ -47,9 +63,9 @@ export async function runHttp(config: Config, logger: Logger): Promise<RunningTr
 
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "4mb" }));
 
-  // Bearer auth gate (only when a token is configured).
+  // Bearer auth runs BEFORE body parsing so unauthenticated requests are
+  // rejected before any body is buffered.
   app.use("/mcp", (req: Request, res: Response, next: NextFunction) => {
     if (!authToken) return next();
     const header = req.headers.authorization ?? "";
@@ -60,6 +76,7 @@ export async function runHttp(config: Config, logger: Logger): Promise<RunningTr
     }
     next();
   });
+  app.use("/mcp", express.json({ limit: "4mb" }));
 
   const transports = new Map<string, StreamableHTTPServerTransport>();
 
@@ -78,6 +95,7 @@ export async function runHttp(config: Config, logger: Logger): Promise<RunningTr
           sessionIdGenerator: () => randomUUID(),
           enableDnsRebindingProtection: true,
           allowedHosts,
+          allowedOrigins,
           onsessioninitialized: (id: string) => {
             transports.set(id, transport!);
             logger.info("http session opened", { sessionId: id, sessions: transports.size });
@@ -126,10 +144,13 @@ export async function runHttp(config: Config, logger: Logger): Promise<RunningTr
 
   return {
     close: async () => {
-      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      // Close per-session transports FIRST — this ends their SSE streams so the
+      // keep-alive connections drain; otherwise httpServer.close() never fires.
       for (const transport of transports.values()) {
         await transport.close().catch(() => {});
       }
+      httpServer.closeAllConnections();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     },
   };
 }

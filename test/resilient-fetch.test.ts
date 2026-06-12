@@ -73,6 +73,28 @@ describe("createResilientFetch", () => {
     expect(sleep).toHaveBeenCalledWith(5000);
   });
 
+  it("honors a large-but-bounded Retry-After (above the backoff cap, below maxHeaderDelayMs)", async () => {
+    // Retry-After: 45s = 45000ms — far above the 30s backoff cap, but the SERVER
+    // directive must be honored verbatim (regression: it was clamped to 30000).
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(resp(429, { "retry-after": "45" }))
+      .mockResolvedValueOnce(resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    await f("https://x/");
+    expect(sleep).toHaveBeenCalledWith(45000);
+  });
+
+  it("gives up (returns the 429) when the server window exceeds maxHeaderDelayMs", async () => {
+    // Retry-After: 3600s ⇒ 3_600_000ms > 60_000ms default ⇒ do not wait/retry.
+    const fetchImpl = vi.fn(async () => resp(429, { "retry-after": "3600" }));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/");
+    expect(r.status).toBe(429);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it("gives up after maxRetries on persistent 5xx and returns the last response", async () => {
     const fetchImpl = vi.fn(async () => resp(503));
     const { f, sleep } = build(fetchImpl as unknown as typeof fetch, { maxRetries: 2 });

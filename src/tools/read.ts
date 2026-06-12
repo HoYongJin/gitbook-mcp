@@ -120,10 +120,13 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): string[]
     },
     guard(ctx, "gitbook_search", async ({ query, orgId, spaceId, limit, cursor }) => {
       if (!orgId && !spaceId) {
-        return errorResult(new Error("Provide either orgId or spaceId."));
+        return errorResult(new Error("Provide either orgId or spaceId."), ctx.config.token);
       }
       if (orgId && spaceId) {
-        return errorResult(new Error("Provide only one of orgId or spaceId, not both."));
+        return errorResult(
+          new Error("Provide only one of orgId or spaceId, not both."),
+          ctx.config.token,
+        );
       }
       const page = spaceId
         ? await ctx.gitbook.searchSpace(spaceId, query, { limit, cursor })

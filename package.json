@@ -1,5 +1,5 @@
 {
-  "name": "gitbook-mcp",
+  "name": "@jhy/gitbook-mcp",
   "version": "1.0.0",
   "description": "Model Context Protocol server for GitBook — read content and drive a change-request write workflow over stdio or streamable HTTP.",
   "keywords": [
@@ -11,7 +11,7 @@
     "documentation"
   ],
   "license": "MIT",
-  "author": "",
+  "author": "JHY",
   "type": "module",
   "engines": {
     "node": ">=20"

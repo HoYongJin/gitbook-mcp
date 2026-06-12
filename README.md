@@ -34,14 +34,17 @@ cannot rewrite a specific paragraph via the API.
 ## Install
 
 ```bash
-# Run directly (after publishing):
-npx gitbook-mcp
+# From source (local use):
+cd gitbook-mcp && npm install && npm run build
+# → run with:  node dist/index.js   (or `npm start`)
 
-# Or from source:
-git clone <repo> && cd gitbook-mcp
-npm install
-npm run build
+# Or, once published to an npm scope you own:
+npx @your-scope/gitbook-mcp
 ```
+
+> The package name is **scoped** (`@jhy/gitbook-mcp`) — change the scope to one
+> you own before publishing. The unscoped `gitbook-mcp` on npm belongs to a
+> different project, so publishing under it would fail.
 
 Create a token at **GitBook → Settings → Developer → Personal access tokens**.
 
@@ -50,9 +53,10 @@ Create a token at **GitBook → Settings → Developer → Personal access token
 ### Claude Code
 
 ```bash
+# Local build:
 claude mcp add gitbook \
   --env GITBOOK_TOKEN=gb_api_xxx \
-  -- npx gitbook-mcp
+  -- node /absolute/path/to/gitbook-mcp/dist/index.js
 ```
 
 ### `.mcp.json` / Claude Desktop config
@@ -61,13 +65,16 @@ claude mcp add gitbook \
 {
   "mcpServers": {
     "gitbook": {
-      "command": "npx",
-      "args": ["gitbook-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/gitbook-mcp/dist/index.js"],
       "env": { "GITBOOK_TOKEN": "gb_api_xxx" }
     }
   }
 }
 ```
+
+(After publishing to your own scope, replace `command`/`args` with
+`"command": "npx", "args": ["@your-scope/gitbook-mcp"]`.)
 
 Run read-only (recommended unless you need writes) by adding `"--read-only"` to
 `args`, or `"GITBOOK_READONLY": "true"` to `env`.

@@ -1,6 +1,6 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { Config } from "../config.js";
-import type { Logger } from "../logger.js";
+import { type Logger, redactSecret } from "../logger.js";
 import type { GitBookClient } from "../gitbook/client.js";
 import { describeError } from "../gitbook/errors.js";
 
@@ -27,9 +27,16 @@ export function jsonResult(data: unknown): CallToolResult {
   };
 }
 
-/** Build an error tool result (isError:true) with a safe, classified message. */
-export function errorResult(err: unknown): CallToolResult {
-  return { content: [{ type: "text", text: describeError(err) }], isError: true };
+/**
+ * Build an error tool result (isError:true) with a safe, classified message.
+ * Pass the token so any accidental interpolation of it (e.g. a credential-bearing
+ * URL) is scrubbed before reaching the model — the same invariant the logger holds.
+ */
+export function errorResult(err: unknown, secret?: string): CallToolResult {
+  return {
+    content: [{ type: "text", text: redactSecret(describeError(err), secret) }],
+    isError: true,
+  };
 }
 
 /**
@@ -53,7 +60,7 @@ export function guard<Args>(
         ms: Date.now() - started,
         error: describeError(err),
       });
-      return errorResult(err);
+      return errorResult(err, ctx.config.token);
     }
   };
 }

@@ -37,10 +37,9 @@ export function createServer(
 
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION, title: "GitBook MCP" },
-    {
-      capabilities: { logging: {} },
-      instructions: INSTRUCTIONS,
-    },
+    // tools/resources capabilities are auto-enabled by register*(); we don't
+    // advertise `logging` because diagnostics go to stderr, not MCP notifications.
+    { instructions: INSTRUCTIONS },
   );
 
   const registeredTools = registerTools(server, ctx);

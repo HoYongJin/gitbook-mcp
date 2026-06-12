@@ -25,12 +25,17 @@ export interface Logger {
   child(bindings: LogFields): Logger;
 }
 
+/** Scrub a literal secret (the token) out of a string. Shared with the tool/error path. */
+export function redactSecret(value: string, secret: string | undefined): string {
+  if (secret && secret.length >= 6 && value.includes(secret)) {
+    return value.split(secret).join("[REDACTED]");
+  }
+  return value;
+}
+
 function maskSecrets(value: unknown, literalSecret: string | undefined): unknown {
   if (typeof value === "string") {
-    if (literalSecret && literalSecret.length >= 6 && value.includes(literalSecret)) {
-      return value.split(literalSecret).join("[REDACTED]");
-    }
-    return value;
+    return redactSecret(value, literalSecret);
   }
   if (Array.isArray(value)) return value.map((v) => maskSecrets(v, literalSecret));
   if (value && typeof value === "object") {
