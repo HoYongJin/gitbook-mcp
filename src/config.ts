@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TOOLSET_KEYS, DEFAULT_TOOLSETS, type ToolsetKey } from "./tools/toolsets.js";
 
 /**
  * Centralized, validated configuration. Read `process.env` (and a few CLI
@@ -18,6 +19,14 @@ export interface Config {
   readonly endpoint: string;
   readonly userAgent: string;
   readonly readOnly: boolean;
+  /** Enabled toolsets (gating groups). Tools outside these are not registered. */
+  readonly enabledToolsets: ReadonlySet<ToolsetKey>;
+  /**
+   * Allow NEW destructive operations (deletes, unpublish, admin removals) to
+   * register. Off by default; the four legacy write tools (incl. merge) are
+   * exempt and remain available under `!readOnly` alone for back-compat.
+   */
+  readonly allowDestructive: boolean;
   readonly transport: Transport;
   readonly http: {
     readonly host: string;
@@ -88,6 +97,10 @@ const EnvSchema = z.object({
   GITBOOK_ENDPOINT: z.string().url().default("https://api.gitbook.com"),
   GITBOOK_USER_AGENT: z.string().min(1).optional(),
   GITBOOK_READONLY: boolish.default(false),
+  // CSV of toolset keys to enable, or "all". Empty/unset → DEFAULT_TOOLSETS.
+  // Validated against TOOLSET_KEYS in resolveToolsets (unknown key → ConfigError).
+  GITBOOK_TOOLSETS: z.string().optional(),
+  GITBOOK_ALLOW_DESTRUCTIVE: boolish.default(false),
   GITBOOK_TRANSPORT: z.enum(["stdio", "http"]).default("stdio"),
   GITBOOK_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
   GITBOOK_HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -111,19 +124,58 @@ const EnvSchema = z.object({
   GITBOOK_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(8),
 });
 
-/** CLI flags that override env (transport selection + read-only safety). */
+/**
+ * Resolve the enabled toolset set from env + CLI. Empty/unset → DEFAULT_TOOLSETS
+ * (back-compat); `all` → every key; any unknown key fails closed with a
+ * ConfigError (a typo must never silently widen or empty the surface).
+ */
+function resolveToolsets(
+  raw: string | undefined,
+  cli: string | undefined,
+): ReadonlySet<ToolsetKey> {
+  const tokens = [...csv(raw), ...csv(cli)];
+  if (tokens.length === 0) return new Set(DEFAULT_TOOLSETS);
+  if (tokens.includes("all")) return new Set(TOOLSET_KEYS);
+  const known = new Set<string>(TOOLSET_KEYS);
+  const bad = tokens.filter((t) => !known.has(t));
+  if (bad.length > 0) {
+    throw new ConfigError(
+      `Unknown GITBOOK_TOOLSETS value(s): ${bad.join(", ")}. ` +
+        `Valid: ${TOOLSET_KEYS.join(", ")}, all.`,
+    );
+  }
+  return new Set(tokens as ToolsetKey[]);
+}
+
+/** CLI flags that override env (transport selection + read-only safety + toolsets). */
 function parseArgvOverrides(argv: readonly string[]): {
   transport?: Transport;
   readOnly?: boolean;
   port?: number;
+  toolsets?: string;
+  allowDestructive?: boolean;
 } {
-  const out: { transport?: Transport; readOnly?: boolean; port?: number } = {};
+  const out: {
+    transport?: Transport;
+    readOnly?: boolean;
+    port?: number;
+    toolsets?: string;
+    allowDestructive?: boolean;
+  } = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--http") out.transport = "http";
     else if (a === "--stdio") out.transport = "stdio";
     else if (a === "--read-only" || a === "--readonly") out.readOnly = true;
-    else if (a === "--port") {
+    else if (a === "--allow-destructive") out.allowDestructive = true;
+    else if (a === "--toolsets") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new ConfigError("--toolsets requires a comma-separated value (or 'all')");
+      }
+      out.toolsets = next;
+      i++;
+    } else if (a === "--port") {
       const next = argv[i + 1];
       const n = next ? Number(next) : NaN;
       if (Number.isInteger(n) && n >= 1 && n <= 65535) {
@@ -156,6 +208,8 @@ export function loadConfig(
     endpoint: e.GITBOOK_ENDPOINT,
     userAgent: e.GITBOOK_USER_AGENT ?? `gitbook-mcp`,
     readOnly: overrides.readOnly ?? e.GITBOOK_READONLY,
+    enabledToolsets: resolveToolsets(e.GITBOOK_TOOLSETS, overrides.toolsets),
+    allowDestructive: overrides.allowDestructive ?? e.GITBOOK_ALLOW_DESTRUCTIVE,
     transport: overrides.transport ?? e.GITBOOK_TRANSPORT,
     http: Object.freeze({
       host: e.GITBOOK_HTTP_HOST,

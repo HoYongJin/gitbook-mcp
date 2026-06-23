@@ -3,7 +3,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Config } from "../src/config.js";
 import { createServer } from "../src/server.js";
+import { MANIFEST } from "../src/tools/manifest.js";
+import { shouldRegister } from "../src/tools/index.js";
 import { makeConfig, makeLogger, makeMockClient } from "./helpers.js";
+
+/** The exact set of tool names the manifest selects for a config (de-duped). */
+function expectedTools(config: Config): string[] {
+  return [...new Set(MANIFEST.filter((r) => shouldRegister(r, config)).map((r) => r.name))].sort();
+}
 
 async function connect(config: Config) {
   const gitbook = makeMockClient({
@@ -24,25 +31,59 @@ async function connect(config: Config) {
 }
 
 describe("MCP protocol conformance", () => {
-  it("initializes and lists 11 tools by default", async () => {
-    const s = await connect(makeConfig());
+  it("lists exactly the manifest-selected tools by default (core + change-requests)", async () => {
+    const config = makeConfig();
+    const s = await connect(config);
     try {
       const { tools } = await s.client.listTools();
-      expect(tools.map((t) => t.name).sort()).toContain("gitbook_merge_change_request");
-      expect(tools).toHaveLength(11);
+      // Live tools/list bijects with the manifest gating logic.
+      expect(tools.map((t) => t.name).sort()).toEqual(expectedTools(config));
+      // The 11 grandfathered tools are present, including the legacy merge tool
+      // (destructive but exempt from the allow-destructive opt-in).
+      const names = new Set(tools.map((t) => t.name));
+      expect(names.has("gitbook_whoami")).toBe(true);
+      expect(names.has("gitbook_merge_change_request")).toBe(true);
+      expect(names.has("gitbook_import_content")).toBe(true);
     } finally {
       await s[Symbol.asyncDispose]();
     }
   });
 
-  it("hides write tools in read-only mode (7 tools)", async () => {
-    const s = await connect(makeConfig({ GITBOOK_READONLY: "true" }));
+  it("read-only mode strips every write/destructive tool", async () => {
+    const config = makeConfig({ GITBOOK_READONLY: "true" });
+    const s = await connect(config);
     try {
       const { tools } = await s.client.listTools();
-      expect(tools).toHaveLength(7);
-      expect(tools.find((t) => t.name === "gitbook_import_content")).toBeUndefined();
+      expect(tools.map((t) => t.name).sort()).toEqual(expectedTools(config));
+      // No write/destructive tools — merge & import are gone in read-only mode.
+      expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+      const names = new Set(tools.map((t) => t.name));
+      expect(names.has("gitbook_import_content")).toBe(false);
+      expect(names.has("gitbook_merge_change_request")).toBe(false);
     } finally {
       await s[Symbol.asyncDispose]();
+    }
+  });
+
+  it("destructive opt-in gates NEW deletes but not the legacy merge", async () => {
+    // all toolsets, writes on, destructive opt-in OFF.
+    const gated = makeConfig({ GITBOOK_TOOLSETS: "all" });
+    const s1 = await connect(gated);
+    try {
+      const names = new Set((await s1.client.listTools()).tools.map((t) => t.name));
+      expect(names.has("gitbook_delete_site_by_id")).toBe(false); // new destructive: gated
+      expect(names.has("gitbook_merge_change_request")).toBe(true); // legacy: exempt
+    } finally {
+      await s1[Symbol.asyncDispose]();
+    }
+    // Same, but with the destructive opt-in ON.
+    const allowed = makeConfig({ GITBOOK_TOOLSETS: "all", GITBOOK_ALLOW_DESTRUCTIVE: "true" });
+    const s2 = await connect(allowed);
+    try {
+      const names = new Set((await s2.client.listTools()).tools.map((t) => t.name));
+      expect(names.has("gitbook_delete_site_by_id")).toBe(true);
+    } finally {
+      await s2[Symbol.asyncDispose]();
     }
   });
 

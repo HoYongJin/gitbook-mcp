@@ -123,4 +123,48 @@ describe("loadConfig", () => {
     expect(Object.isFrozen(c.http)).toBe(true);
     expect(Object.isFrozen(c.request)).toBe(true);
   });
+
+  describe("toolsets + destructive opt-in", () => {
+    it("defaults to core + change-requests, destructive off", () => {
+      const c = loadConfig(base, []);
+      expect([...c.enabledToolsets].sort()).toEqual(["change-requests", "core"]);
+      expect(c.allowDestructive).toBe(false);
+    });
+
+    it("GITBOOK_TOOLSETS=all enables every toolset", () => {
+      const c = loadConfig({ ...base, GITBOOK_TOOLSETS: "all" }, []);
+      expect(c.enabledToolsets.has("org-admin")).toBe(true);
+      expect(c.enabledToolsets.has("sites")).toBe(true);
+      expect(c.enabledToolsets.size).toBeGreaterThanOrEqual(11);
+    });
+
+    it("parses an explicit CSV toolset list (trimmed)", () => {
+      const c = loadConfig({ ...base, GITBOOK_TOOLSETS: " sites , collections " }, []);
+      expect([...c.enabledToolsets].sort()).toEqual(["collections", "sites"]);
+    });
+
+    it("empty/whitespace GITBOOK_TOOLSETS falls back to the defaults (not empty)", () => {
+      const c = loadConfig({ ...base, GITBOOK_TOOLSETS: "  ,  " }, []);
+      expect([...c.enabledToolsets].sort()).toEqual(["change-requests", "core"]);
+    });
+
+    it("fails closed on an unknown toolset key", () => {
+      expect(() => loadConfig({ ...base, GITBOOK_TOOLSETS: "core,bogus" }, [])).toThrow(
+        ConfigError,
+      );
+    });
+
+    it("coerces GITBOOK_ALLOW_DESTRUCTIVE and honors --allow-destructive", () => {
+      expect(loadConfig({ ...base, GITBOOK_ALLOW_DESTRUCTIVE: "true" }, []).allowDestructive).toBe(
+        true,
+      );
+      expect(loadConfig(base, ["--allow-destructive"]).allowDestructive).toBe(true);
+    });
+
+    it("--toolsets overrides and requires a value", () => {
+      expect([...loadConfig(base, ["--toolsets", "git"]).enabledToolsets]).toEqual(["git"]);
+      expect(() => loadConfig(base, ["--toolsets"])).toThrow(ConfigError);
+      expect(() => loadConfig(base, ["--toolsets", "--http"])).toThrow(ConfigError);
+    });
+  });
 });

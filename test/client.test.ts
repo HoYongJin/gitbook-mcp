@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import type { GitBookAPI } from "@gitbook/api";
 import { GitBookClient } from "../src/gitbook/client.js";
+import { ToolInputError } from "../src/tools/shared.js";
 import { makeConfig, makeLogger } from "./helpers.js";
 
 function ok<T>(data: T) {
@@ -126,6 +127,30 @@ describe("GitBookClient", () => {
     expect(await client.mergeChangeRequest("s1", "cr1")).toEqual({
       revision: "rev1",
       result: "merge",
+    });
+  });
+
+  describe("generic invoker", () => {
+    it("call() dispatches to api[ns][method](...args) and unwraps .data", async () => {
+      const { client, api } = makeClient();
+      const data = await client.call("spaces", "getSpaceById", ["s1"]);
+      expect(data).toEqual({ id: "s1", title: "Docs" });
+      expect(api.spaces.getSpaceById).toHaveBeenCalledWith("s1");
+    });
+
+    it("callList() normalizes {items, next.page} to {items, nextCursor}", async () => {
+      const { client } = makeClient();
+      const page = await client.callList("orgs", "listOrganizationsForAuthenticatedUser", [
+        { limit: 10, page: "C0" },
+      ]);
+      expect(page).toEqual({ items: [{ id: "o1" }], nextCursor: "PAGE2" });
+    });
+
+    it("call() throws ToolInputError for an unknown (ns, method)", async () => {
+      const { client } = makeClient();
+      await expect(client.call("spaces", "noSuchMethod", [])).rejects.toBeInstanceOf(
+        ToolInputError,
+      );
     });
   });
 });

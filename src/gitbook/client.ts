@@ -12,7 +12,9 @@ import type {
 } from "@gitbook/api";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
+import type { ApiNamespace } from "../tools/manifest.js";
 import { SERVER_VERSION } from "../version.js";
+import { ToolInputError } from "../tools/shared.js";
 import { createResilientFetch } from "./resilient-fetch.js";
 import { assertSafeImportUrl } from "./import-url.js";
 
@@ -180,5 +182,40 @@ export class GitBookClient {
     changeRequestId: string,
   ): Promise<{ revision: string; result: "merge" | "conflicts" }> {
     return (await this.api.spaces.mergeChangeRequest(spaceId, changeRequestId)).data;
+  }
+
+  // ── generic invoker (manifest-driven tools) ─────────────────────────────────
+
+  /**
+   * Generic pass-through for the operations not worth a bespoke method. Calls
+   * `api[ns][method](...args)` and unwraps `HttpResponse.data`. Every call still
+   * flows through the injected resilient-fetch (retries/timeout/concurrency,
+   * idempotency-aware) because that lives on the api's serviceBinding — nothing
+   * here bypasses it. The `(ns, method)` pair is manifest-validated and covered
+   * by a contract test, so the not-a-function guard is purely defensive.
+   */
+  async call<T = unknown>(ns: ApiNamespace, method: string, args: readonly unknown[]): Promise<T> {
+    const namespace = (this.api as unknown as Record<string, Record<string, unknown>>)[ns];
+    const fn = namespace?.[method];
+    if (typeof fn !== "function") {
+      throw new ToolInputError(`Unknown GitBook operation ${ns}.${method}`);
+    }
+    // The client's methods are arrow-function properties (no `this` binding to
+    // preserve), so a spread call is equivalent to apply and accepts readonly args.
+    const res = (await (fn as (...a: unknown[]) => Promise<{ data: T }>)(...args)) as { data: T };
+    return res.data;
+  }
+
+  /**
+   * Like `call`, but normalizes a cursor-paginated `{ items, next.page }` list
+   * response to `Page<T>`. Only for ops the manifest marks `returnShape:"items"`.
+   */
+  async callList<T = unknown>(
+    ns: ApiNamespace,
+    method: string,
+    args: readonly unknown[],
+  ): Promise<Page<T>> {
+    const data = await this.call<{ items: T[]; next?: { page?: string } }>(ns, method, args);
+    return { items: data.items, nextCursor: data.next?.page };
   }
 }

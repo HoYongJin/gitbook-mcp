@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-06-23
+
+Full GitBook API coverage: the server now exposes **all 345 practical operations**
+(346 of 355 namespaced ops; 8 streaming/trivial carve-outs and 1 root system-info op
+are intentionally not exposed), organized into **config-gated toolsets**.
+
+> **Compatibility:** the original **11 tools keep their exact names and behavior** and
+> are **enabled by default** (in the `core` + `change-requests` toolsets), including
+> `gitbook_merge_change_request`. Upgrading changes the _default_ `tools/list` surface
+> (now ~89 tools: the 11 + the change-request review/merge loop + content reads) and the
+> test/conformance contract, hence the major bump.
+
+### Added
+
+- **Toolsets:** `GITBOOK_TOOLSETS` (CSV of toolset keys, or `all`; unset → `core,change-requests`;
+  unknown key fails closed). Toolsets: `core`, `change-requests`, `collections`, `sites`,
+  `site-ai`, `site-insights`, `integrations`, `data`, `git`, `public`, `org-admin`. Plus
+  `--toolsets` CLI flag.
+- **Destructive opt-in:** `GITBOOK_ALLOW_DESTRUCTIVE` (+ `--allow-destructive`). NEW delete/
+  unpublish/admin operations register only with this opt-in **and** `!readOnly`; the legacy
+  `merge` tool is exempt (back-compat).
+- **Generated tool manifest** (`scripts/generate-manifest.mjs` → `src/tools/manifest.ts`):
+  the single source of truth for the tool surface (counts, namespace, verb, tags, toolset,
+  kind, return shape, path/body params). Re-run with `npm run generate:manifest`; a CI step
+  fails on drift, and a contract test asserts every operation exists on `@gitbook/api`.
+- **Generic invoker + factory:** `GitBookClient.call`/`callList` and a manifest-driven handler
+  factory register every non-bespoke operation uniformly.
+- Generalized URL safety (`isSafeFetchUrl`) now covers git import/export and context-connection
+  URLs (http(s)-only, no embedded credentials), not just `import_content`.
+
+### Changed
+
+- The DNS-rebinding, redaction, resilient-fetch, metrics, audit-log, and read-only guarantees
+  are unchanged and apply to every new tool. `@gitbook/api` is pinned to an exact version
+  (churn guard for the `0.0.1-beta` API).
+
 ## [1.0.1] - 2026-06-23
 
 Re-released through CI with **OIDC trusted publishing** (no long-lived token) and a
@@ -59,5 +95,6 @@ First public release: an MCP server for GitBook exposing **7 read tools** and a
 > The CI publish job runs on a GitHub Release and requires the `@hoyongjin` scope to
 > be owned by the publishing npm account and an `NPM_TOKEN` secret in the repo.
 
+[2.0.0]: https://github.com/HoYongJin/gitbook-mcp/releases/tag/v2.0.0
 [1.0.1]: https://github.com/HoYongJin/gitbook-mcp/releases/tag/v1.0.1
 [1.0.0]: https://github.com/HoYongJin/gitbook-mcp/releases/tag/v1.0.0

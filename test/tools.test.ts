@@ -1,9 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { registerTools } from "../src/tools/index.js";
+import type { Config } from "../src/config.js";
+import { registerTools, shouldRegister } from "../src/tools/index.js";
+import { MANIFEST } from "../src/tools/manifest.js";
 import type { ToolContext } from "../src/tools/shared.js";
 import { type ClientOverrides, makeConfig, makeLogger, makeMockClient } from "./helpers.js";
+
+function expectedTools(config: Config): string[] {
+  return [...new Set(MANIFEST.filter((r) => shouldRegister(r, config)).map((r) => r.name))].sort();
+}
 
 interface Captured {
   config: { annotations?: ToolAnnotations };
@@ -30,21 +36,67 @@ function ctxWith(client: ClientOverrides = {}, env: Record<string, string> = {})
 }
 
 describe("registerTools gating", () => {
-  it("registers 11 tools by default (read + write)", () => {
+  it("registers exactly the manifest-selected default set (no dups, names == registered)", () => {
+    const config = makeConfig();
     const { server, tools } = captureServer();
-    const names = registerTools(server, ctxWith({}));
-    expect(names).toHaveLength(11);
-    expect(tools.size).toBe(11);
-    expect(tools.has("gitbook_merge_change_request")).toBe(true);
+    const names = registerTools(server, {
+      gitbook: makeMockClient(),
+      logger: makeLogger(),
+      config,
+    });
+    const expected = expectedTools(config);
+    expect(names.sort()).toEqual(expected);
+    expect([...tools.keys()].sort()).toEqual(expected);
+    expect(names.length).toBe(new Set(names).size); // no duplicate registrations
+    expect(tools.has("gitbook_merge_change_request")).toBe(true); // legacy destructive, default-on
   });
 
-  it("registers only the 7 read tools in read-only mode", () => {
+  it("read-only mode registers only read-kind tools", () => {
+    const config = makeConfig({ GITBOOK_READONLY: "true" });
     const { server, tools } = captureServer();
-    const names = registerTools(server, ctxWith({}, { GITBOOK_READONLY: "true" }));
-    expect(names).toHaveLength(7);
+    const names = registerTools(server, {
+      gitbook: makeMockClient(),
+      logger: makeLogger(),
+      config,
+    });
+    expect(names.sort()).toEqual(expectedTools(config));
+    expect([...tools.values()].every((t) => t.config.annotations?.readOnlyHint === true)).toBe(
+      true,
+    );
     expect(tools.has("gitbook_create_change_request")).toBe(false);
     expect(tools.has("gitbook_import_content")).toBe(false);
     expect(tools.has("gitbook_merge_change_request")).toBe(false);
+  });
+
+  it("enables an opt-in toolset and gates its destructive ops behind allow-destructive", () => {
+    const gated = makeConfig({ GITBOOK_TOOLSETS: "core,change-requests,sites" });
+    const c1 = captureServer();
+    registerTools(c1.server, { gitbook: makeMockClient(), logger: makeLogger(), config: gated });
+    expect(c1.tools.has("gitbook_create_site")).toBe(true); // write, registers
+    expect(c1.tools.has("gitbook_delete_site_by_id")).toBe(false); // destructive, gated off
+
+    const allowed = makeConfig({
+      GITBOOK_TOOLSETS: "core,change-requests,sites",
+      GITBOOK_ALLOW_DESTRUCTIVE: "true",
+    });
+    const c2 = captureServer();
+    registerTools(c2.server, { gitbook: makeMockClient(), logger: makeLogger(), config: allowed });
+    expect(c2.tools.has("gitbook_delete_site_by_id")).toBe(true);
+  });
+
+  it("a generic factory tool forwards path params + body and annotates by kind", async () => {
+    const config = makeConfig({ GITBOOK_TOOLSETS: "sites", GITBOOK_ALLOW_DESTRUCTIVE: "true" });
+    const call = vi.fn(async () => ({ id: "site1" }));
+    const { server, tools } = captureServer();
+    registerTools(server, { gitbook: makeMockClient({ call }), logger: makeLogger(), config });
+    const create = tools.get("gitbook_create_site")!;
+    expect(create.config.annotations?.readOnlyHint).toBe(false);
+    const res = await create.handler({ organizationId: "o1", body: { name: "Docs" } });
+    // call(ns, op, [...pathParams, body])
+    expect(call).toHaveBeenCalledWith("orgs", "createSite", ["o1", { name: "Docs" }]);
+    expect(res.structuredContent).toEqual({ id: "site1" });
+    // a DELETE tool carries the destructive annotation
+    expect(tools.get("gitbook_delete_site_by_id")!.config.annotations?.destructiveHint).toBe(true);
   });
 });
 

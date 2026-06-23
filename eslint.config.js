@@ -6,7 +6,9 @@ import prettier from "eslint-config-prettier";
 export default tseslint.config(
   // scripts/ holds standalone Node dev utilities (e.g. the live smoke test), not
   // part of the typed library/test surface — excluded from the strict lint rules.
-  { ignores: ["dist/**", "node_modules/**", "coverage/**", "scripts/**"] },
+  // src/tools/manifest.ts is generated (npm run generate:manifest); tsc still
+  // typechecks it, but it is exempt from lint/format like other generated output.
+  { ignores: ["dist/**", "node_modules/**", "coverage/**", "scripts/**", "src/tools/manifest.ts"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   prettier,

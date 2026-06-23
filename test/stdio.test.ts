@@ -13,6 +13,8 @@ vi.mock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
 }));
 
 import { runStdio } from "../src/transports/stdio.js";
+import { shouldRegister } from "../src/tools/index.js";
+import { MANIFEST } from "../src/tools/manifest.js";
 import { makeConfig, makeLogger } from "./helpers.js";
 
 describe("runStdio", () => {
@@ -23,13 +25,17 @@ describe("runStdio", () => {
   });
 
   it("registers write tools off in read-only mode without throwing", async () => {
+    const config = makeConfig({ GITBOOK_READONLY: "true" });
     const logger = makeLogger();
     const info = vi.spyOn(logger, "info");
-    const running = await runStdio(makeConfig({ GITBOOK_READONLY: "true" }), logger);
-    // listening log carries the registered-tool count (7 in read-only).
+    const running = await runStdio(config, logger);
+    // The listening log carries the registered-tool count — derived from the
+    // manifest's read-only gating, not a hardcoded number.
+    const expected = new Set(MANIFEST.filter((r) => shouldRegister(r, config)).map((r) => r.name))
+      .size;
     expect(info).toHaveBeenCalledWith(
       "listening on stdio",
-      expect.objectContaining({ tools: 7, readOnly: true }),
+      expect.objectContaining({ tools: expected, readOnly: true }),
     );
     await running.close();
   });

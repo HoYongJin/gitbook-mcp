@@ -14,8 +14,12 @@ Built on the official [`@gitbook/api`](https://www.npmjs.com/package/@gitbook/ap
 (`0.183.x`) and [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk)
 (`1.29.x`). TypeScript, ESM, Node ≥ 20.
 
-- **11 tools**: 7 read + 4 change-request write (write tools are _not registered_
-  in read-only mode, so they never appear in `tools/list`).
+- **Full API coverage (~345 tools)**: every `@gitbook/api` operation, organized into
+  **config-gated toolsets** (`GITBOOK_TOOLSETS`, default `core,change-requests`). The 11
+  original tools keep their names and are in the default toolsets. Tool registration is
+  driven by a **generated manifest** (`src/tools/manifest.ts`); counts are derived, never
+  hardcoded. Write/destructive tools are _not registered_ when gated out (read-only mode /
+  toolset off / destructive opt-in), so they never appear in `tools/list`.
 - **Resource**: pages at `gitbook://{spaceId}/{pageId}` (markdown).
 - **Two transports**: `stdio` (default, local) and Streamable HTTP (per-session,
   bearer + DNS-rebinding protection, loopback-bound by default).
@@ -27,9 +31,10 @@ npm install
 npm run typecheck     # tsc --noEmit on src (tsconfig.json) AND test (tsconfig.test.json)
 npm run lint          # eslint (flat config)
 npm run format        # prettier --write    (format:check = --check, CI uses this)
-npm test              # vitest run  (103 tests, 12 files)
+npm test              # vitest run  (unit + protocol + manifest-contract)
 npm run test:watch    # vitest watch
 npm run test:coverage # v8 coverage, 80% gate (excludes only src/index.ts launcher)
+npm run generate:manifest  # regenerate src/tools/manifest.ts from @gitbook/api (CI checks drift)
 npm run build         # clean dist/ → tsc → chmod +x dist/index.js
 npm run dev           # build then run
 npm start             # node dist/index.js
@@ -51,31 +56,33 @@ index.ts ─ loadConfig() ─→ createLogger() ─→ runStdio | runHttp
                                                   │  (McpServer factory)
                               ┌───────────────────┼───────────────────┐
                         registerTools        registerResources    GitBookClient
-                        (read + write,        (gitbook://…)        (wraps @gitbook/api)
-                         gated by readOnly)                              │
+                        (manifest-driven,     (gitbook://…)        (wraps @gitbook/api)
+                         toolset+rw+destr. gated)                        │
                                                               createResilientFetch
                                                               (timeout + retry/backoff,
                                                                injected via serviceBinding)
 ```
 
-| Path                             | Responsibility                                                                                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/index.ts`                   | Launcher: load config → create logger → pick transport → signal handling + bounded (5 s) graceful shutdown → last-resort `unhandledRejection`/`uncaughtException`. |
-| `src/config.ts`                  | The **only** place that reads `process.env`/`argv`. Zod-validated, returns a **frozen** `Config`. Env + a few CLI overrides.                                       |
-| `src/logger.ts`                  | Structured JSON logger → **stderr only**. Redacts the literal token, masks secret-looking keys, stamps the active `requestId`/`tool`.                              |
-| `src/request-context.ts`         | AsyncLocalStorage request scope (`requestId`/`tool`) for log correlation; set in `guard()`.                                                                        |
-| `src/metrics.ts`                 | Process-global Prometheus registry (`metrics` singleton); rendered at `/metrics`. `metrics.reset()` in tests.                                                      |
-| `src/limiter.ts`                 | Async concurrency semaphore; bounds outbound GitBook requests via `resilient-fetch`.                                                                               |
-| `src/server.ts`                  | `createServer()` — builds an `McpServer`, registers tools + resources. Inject a mock `GitBookClient` here in tests.                                                |
-| `src/resources.ts`               | `gitbook://{spaceId}/{pageId}` resource template (`list: undefined` — no enumeration).                                                                             |
-| `src/gitbook/client.ts`          | Thin typed wrapper over `@gitbook/api`; the only domain surface the tools use. Normalizes cursor pagination into `{ items, nextCursor }`.                          |
-| `src/gitbook/resilient-fetch.ts` | `fetch`-shaped wrapper: per-attempt timeout + bounded retry with full-jitter backoff + concurrency cap; `Retry-After` / `X-RateLimit-Reset` aware.                 |
-| `src/gitbook/import-url.ts`      | SSRF guard for `import_content` `sourceUrl` (http(s) only, no credentials).                                                                                        |
-| `src/gitbook/errors.ts`          | Classifies any thrown error into a stable, non-leaky `ClassifiedError`.                                                                                            |
-| `src/tools/{read,write}.ts`      | One registrar each. `index.ts` calls read always, write only when `!readOnly`.                                                                                     |
-| `src/tools/shared.ts`            | `ToolContext`, `jsonResult`/`errorResult`, the `guard()` wrapper, annotation presets.                                                                              |
-| `src/transports/{stdio,http}.ts` | The two transports. HTTP: per-session server+transport (capped + idle-reaped), per-IP rate limit, `/healthz` `/livez` `/readyz`, bearer-gated `/metrics`.          |
-| `src/version.ts`                 | `SERVER_NAME` (stable) + `SERVER_VERSION` (read from `package.json` at runtime).                                                                                   |
+| Path                             | Responsibility                                                                                                                                                            |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                   | Launcher: load config → create logger → pick transport → signal handling + bounded (5 s) graceful shutdown → last-resort `unhandledRejection`/`uncaughtException`.        |
+| `src/config.ts`                  | The **only** place that reads `process.env`/`argv`. Zod-validated, returns a **frozen** `Config`. Env + a few CLI overrides.                                              |
+| `src/logger.ts`                  | Structured JSON logger → **stderr only**. Redacts the literal token, masks secret-looking keys, stamps the active `requestId`/`tool`.                                     |
+| `src/request-context.ts`         | AsyncLocalStorage request scope (`requestId`/`tool`) for log correlation; set in `guard()`.                                                                               |
+| `src/metrics.ts`                 | Process-global Prometheus registry (`metrics` singleton); rendered at `/metrics`. `metrics.reset()` in tests.                                                             |
+| `src/limiter.ts`                 | Async concurrency semaphore; bounds outbound GitBook requests via `resilient-fetch`.                                                                                      |
+| `src/server.ts`                  | `createServer()` — builds an `McpServer`, registers tools + resources. Inject a mock `GitBookClient` here in tests.                                                       |
+| `src/resources.ts`               | `gitbook://{spaceId}/{pageId}` resource template (`list: undefined` — no enumeration).                                                                                    |
+| `src/gitbook/client.ts`          | Thin typed wrapper over `@gitbook/api`; the only domain surface the tools use. Normalizes cursor pagination into `{ items, nextCursor }`.                                 |
+| `src/gitbook/resilient-fetch.ts` | `fetch`-shaped wrapper: per-attempt timeout + bounded retry with full-jitter backoff + concurrency cap; `Retry-After` / `X-RateLimit-Reset` aware.                        |
+| `src/gitbook/import-url.ts`      | URL guard (`isSafeFetchUrl`) for server-side-fetch ops: `import_content`, git import/export, context-connection URLs (http(s) only, no credentials).                      |
+| `src/gitbook/errors.ts`          | Classifies any thrown error into a stable, non-leaky `ClassifiedError`.                                                                                                   |
+| `src/tools/manifest.ts`          | **GENERATED** (`npm run generate:manifest`). One row per API op (namespace, verb, tags, toolset, kind, returnShape, path/body params). Source of truth — never hand-edit. |
+| `src/tools/toolsets.ts`          | `TOOLSET_KEYS` + `DEFAULT_TOOLSETS`. `src/tools/index.ts` `registerTools` loops the manifest under three gates (toolset / read-only / destructive).                       |
+| `src/tools/factory.ts`           | Generic manifest-driven handler factory (every non-bespoke op). `src/tools/bespoke.ts` holds the 11 grandfathered tools (hand-written handlers).                          |
+| `src/tools/shared.ts`            | `ToolContext`, `jsonResult`/`errorResult`, the `guard()` wrapper, annotation presets.                                                                                     |
+| `src/transports/{stdio,http}.ts` | The two transports. HTTP: per-session server+transport (capped + idle-reaped), per-IP rate limit, `/healthz` `/livez` `/readyz`, bearer-gated `/metrics`.                 |
+| `src/version.ts`                 | `SERVER_NAME` (stable) + `SERVER_VERSION` (read from `package.json` at runtime).                                                                                          |
 
 ## Non-negotiable invariants (break these and the server breaks subtly)
 
@@ -93,8 +100,15 @@ index.ts ─ loadConfig() ─→ createLogger() ─→ runStdio | runHttp
 5. **Internal imports use explicit `.js` extensions** (`./config.js`), because we
    emit real Node ESM. Type-only imports must use `import type` (tsconfig has
    `verbatimModuleSyntax: true`).
-6. **Write-tool gating is at _registration_ time, not call time.** Read-only mode
-   must keep write tools out of `tools/list` entirely (see `tools/index.ts`).
+6. **Gating is at _registration_ time, not call time** (`tools/index.ts`
+   `shouldRegister`). Three composed gates: (a) the row's toolset is enabled; (b)
+   read tools always, write/destructive only when `!readOnly`; (c) NEW destructive
+   ops need `allowDestructive`, but `legacy` ops (the original `merge`) are exempt.
+   A gated-out tool must never appear in `tools/list`.
+7. **`src/tools/manifest.ts` is generated — never hand-edit it.** Change the
+   override tables in `scripts/generate-manifest.mjs` and re-run
+   `npm run generate:manifest`. CI fails on drift; a contract test asserts every
+   `(namespace, method)` is a real `@gitbook/api` function.
 
 ## Gotchas pinned to dependencies
 
@@ -114,20 +128,25 @@ index.ts ─ loadConfig() ─→ createLogger() ─→ runStdio | runHttp
   status-poll endpoint) → `mergeChangeRequest`. Don't look for `updatePage`.
 - Requires Node ≥ 20 for global `fetch` and `AbortSignal.any`.
 
-## Adding a tool (the established pattern)
+## Adding / changing tools (the manifest-driven pattern)
 
-1. Add the registration in `src/tools/read.ts` or `write.ts` using
-   `server.registerTool(name, { title, description, inputSchema, annotations }, guard(ctx, name, handler))`.
-2. Wrap the handler in `guard(ctx, name, …)` so errors become clean `isError`
-   results (and are logged + redacted). Return via `jsonResult(...)`.
-3. Use the right annotation preset from `shared.ts`: `READ_ANNOTATIONS`,
-   `WRITE_ANNOTATIONS`, or `DESTRUCTIVE_ANNOTATIONS` (merge is destructive).
-4. **Append the tool name to the array returned by the registrar** — it's the
-   source of truth asserted by the conformance tests.
-5. Add a domain method to `GitBookClient` rather than calling `@gitbook/api`
-   directly from a tool.
-6. Update the conformance test counts (`test/conformance.test.ts`,
-   `test/tools.test.ts` assert 11 / 7) and the README/CHANGELOG tool tables.
+Most tools come from the manifest automatically — you rarely hand-write one.
+
+- **New API surface (bumped `@gitbook/api`):** run `npm run generate:manifest`. New ops
+  appear as generic tools in their tag-group's toolset. Adjust the override tables in
+  `scripts/generate-manifest.mjs` (`TAG_TO_TOOLSET`, `TOOLSET_OVERRIDE`, `KIND_OVERRIDE`,
+  `EXCLUDE`, `BESPOKE`, `LEGACY`) if the defaults are wrong, then regenerate. Counts derive
+  from the manifest — do NOT hardcode them in tests (the bijection test in
+  `test/conformance.test.ts` / `test/tools.test.ts` enforces this).
+- **Promoting a generic tool to bespoke** (custom schema/validation/result handling, e.g.
+  the search XOR guard or merge's conflict→isError): add it to `BESPOKE` in the generator
+  (maps op → grandfathered tool name), regenerate, and add the hand-written entry to
+  `src/tools/bespoke.ts` (`server.registerTool(...)` wrapped in `guard(ctx, name, …)`, using
+  `READ_/WRITE_/DESTRUCTIVE_ANNOTATIONS` and `{audit:true}` for writes). Add the domain
+  method to `GitBookClient`.
+- **A URL-bearing input** must keep the `isSafeFetchUrl` refinement/assert (never route it
+  through the bare generic invoker).
+- Update the README toolset table + CHANGELOG when the surface changes.
 
 ## Testing conventions
 

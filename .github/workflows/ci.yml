@@ -31,6 +31,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
+      - name: Verify the generated tool manifest is up to date
+        run: |
+          npm run generate:manifest
+          git diff --exit-code src/tools/manifest.ts \
+            || { echo "::error::src/tools/manifest.ts is stale — run 'npm run generate:manifest' and commit"; exit 1; }
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check

@@ -1,6 +1,6 @@
 {
   "name": "@hoyongjin/gitbook-mcp",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "Model Context Protocol server for GitBook — read content and drive a change-request write workflow over stdio or streamable HTTP.",
   "keywords": [
     "gitbook",
@@ -35,6 +35,7 @@
   ],
   "scripts": {
     "build": "shx rm -rf dist && tsc -p tsconfig.json && shx chmod +x dist/index.js",
+    "generate:manifest": "node scripts/generate-manifest.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -48,7 +49,7 @@
     "prepublishOnly": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
-    "@gitbook/api": "^0.183.0",
+    "@gitbook/api": "0.183.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "express": "^5.2.1",
     "zod": "^4.4.3"

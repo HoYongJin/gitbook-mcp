@@ -8,14 +8,15 @@ content and drive a **change-request write workflow**, over **stdio** or
 Built on the official [`@gitbook/api`](https://www.npmjs.com/package/@gitbook/api)
 client and [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) 1.x.
 
-- **11 tools** — 7 read + 4 change-request write (write tools are hidden in read-only mode).
+- **Full API coverage** — ~345 tools across 11 config-gated **toolsets** (default: `core` + `change-requests`; write/destructive tools gated by read-only mode + an opt-in).
 - **Resources** — pages addressable as `gitbook://{spaceId}/{pageId}`.
 - **Two transports** — stdio (local) and streamable HTTP (multi-session, bearer-gated).
 - **Resilient** — request timeouts, bounded retries with full-jitter backoff, rate-limit aware.
 - **Safe** — read-only mode, env-only token, secret redaction, localhost-bound HTTP.
 
-> **Status:** the read path and the change-request write workflow are complete and
-> tested (103 unit/protocol tests). The **stdio** transport is ready for local
+> **Status:** full GitBook API coverage (~345 tools across 11 toolsets), with the
+> original 11 tools enabled by default. Tested with unit, MCP-protocol, and
+> manifest-contract tests. The **stdio** transport is ready for local
 > IDE/CLI use; the **HTTP** transport is hardened for hosted use — bearer auth,
 > DNS-rebinding protection, a session cap + idle reaper, per-IP rate limiting,
 > health/readiness probes, and Prometheus metrics. To publish: push to
@@ -96,7 +97,9 @@ The token is **never** taken from a CLI argument.
 | -------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `GITBOOK_TOKEN`                        | —                         | **Required.** Personal access token (account-wide privileges).                                                                         |
 | `GITBOOK_ENDPOINT`                     | `https://api.gitbook.com` | API base URL.                                                                                                                          |
-| `GITBOOK_READONLY`                     | `false`                   | Hide all write tools when true.                                                                                                        |
+| `GITBOOK_READONLY`                     | `false`                   | Hide all write/destructive tools when true.                                                                                            |
+| `GITBOOK_TOOLSETS`                     | `core,change-requests`    | Comma-separated toolsets to enable, or `all`. Unset/empty → the default two. Unknown key fails closed. See [Toolsets](#tools).         |
+| `GITBOOK_ALLOW_DESTRUCTIVE`            | `false`                   | Opt-in to register NEW destructive ops (deletes, unpublish, admin removals). The legacy `merge` tool is exempt.                        |
 | `GITBOOK_TRANSPORT`                    | `stdio`                   | `stdio` or `http`.                                                                                                                     |
 | `GITBOOK_HTTP_HOST`                    | `127.0.0.1`               | HTTP bind host.                                                                                                                        |
 | `GITBOOK_HTTP_PORT`                    | `3000`                    | HTTP port.                                                                                                                             |
@@ -114,30 +117,46 @@ The token is **never** taken from a CLI argument.
 | `GITBOOK_MAX_RETRIES`                  | `5`                       | Max retries on 429/5xx/transport errors (0–10).                                                                                        |
 | `GITBOOK_MAX_CONCURRENCY`              | `8`                       | Max concurrent outbound GitBook HTTP requests per instance (1–256).                                                                    |
 
-CLI flags: `--stdio` / `--http` (transport), `--read-only`, `--port <n>`.
+CLI flags: `--stdio` / `--http` (transport), `--read-only`, `--toolsets <csv|all>`,
+`--allow-destructive`, `--port <n>`.
 
 ## Tools
 
-| Tool                             | R/W                     | Purpose                                                      |
-| -------------------------------- | ----------------------- | ------------------------------------------------------------ |
-| `gitbook_whoami`                 | read                    | Authenticated user.                                          |
-| `gitbook_list_orgs`              | read                    | Organizations you can access.                                |
-| `gitbook_list_spaces`            | read                    | Spaces in an org.                                            |
-| `gitbook_get_space`              | read                    | One space by id.                                             |
-| `gitbook_list_pages`             | read                    | Page tree of a space (not paginated).                        |
-| `gitbook_get_page`               | read                    | A page as **markdown** (default) or structured **document**. |
-| `gitbook_search`                 | read                    | Full-text search (org- or space-scoped; exactly one).        |
-| `gitbook_create_change_request`  | write                   | Open a draft change request.                                 |
-| `gitbook_import_content`         | write                   | Import a URL into a space/change-request (AI-enhanced).      |
-| `gitbook_comment_change_request` | write                   | Post a markdown comment on a change request.                 |
-| `gitbook_merge_change_request`   | **write · destructive** | Publish a change request into the live space.                |
+The server covers the **full GitBook API** — ~345 tools — organized into **toolsets**
+you enable with `GITBOOK_TOOLSETS`. By default only **`core` + `change-requests`** are
+on (~89 tools), which keeps `tools/list` small and the model's tool selection sharp.
+Set `GITBOOK_TOOLSETS=all` for everything, or list the ones you need
+(e.g. `GITBOOK_TOOLSETS=core,change-requests,sites`).
 
-Tools that paginate (`list_orgs`, `list_spaces`, `search`) accept `limit` + a
-`cursor`, and return `nextCursor` when more results exist — pass it back to fetch
-the next page.
+Every tool is one API endpoint with its own input schema; read tools are always
+available, write tools need `!readOnly`, and NEW destructive tools (deletes, unpublish,
+admin removals) additionally need `GITBOOK_ALLOW_DESTRUCTIVE=true`.
 
-Typical write flow: `create_change_request` → `import_content` (target that CR) →
-review in GitBook → `merge_change_request`.
+| Toolset           | Default | Scope                                                                     |
+| ----------------- | :-----: | ------------------------------------------------------------------------- |
+| `core`            |   ✅    | Identity, orgs/spaces/pages reads, search, content + `import_content`.    |
+| `change-requests` |   ✅    | Full CR loop: create, list/diff, reviews, reviewers, comments, **merge**. |
+| `collections`     |         | Collections + collection permissions.                                     |
+| `sites`           |         | Sites, structure, customization, redirects, share links, permissions.     |
+| `site-ai`         |         | Ask AI, agent settings, questions, glossary-adjacent AI.                  |
+| `site-insights`   |         | Analytics/insights, context connections, channels, site MCP servers.      |
+| `integrations`    |         | Integration install/configure/token + space integrations.                 |
+| `data`            |         | OpenAPI specs, translations, glossary, custom fonts, storage.             |
+| `git`             |         | Git Sync: import/export, provider installations, repo/branch listing.     |
+| `public`          |         | URL→content resolution, subdomains, custom hostnames.                     |
+| `org-admin`       |         | **Org members, teams, invites, SSO, permissions** (highest privilege).    |
+
+The **11 original tools keep their exact names** and live in `core` / `change-requests`,
+so existing setups are unchanged. Per-tool parameters are delivered live via each tool's
+MCP description + input schema.
+
+**Excluded carve-outs:** 5 streaming (SSE) AI endpoints, 2 ephemeral PDF-URL generators,
+and a few trivial auth/heartbeat ops are not exposed as tools (the non-streaming AI
+equivalents are).
+
+List tools (`*_list_*`, `search`) accept a `body` with `limit`/`page` and return
+`nextCursor` when more results exist. Typical write flow:
+`create_change_request` → `import_content` (target that CR) → review/diff → `merge_change_request`.
 
 ## Resources
 
@@ -175,7 +194,8 @@ npm install
 npm run typecheck   # tsc on src + test
 npm run lint        # eslint
 npm run format      # prettier --write   (format:check verifies)
-npm test            # vitest — 103 tests across 12 files
+npm test            # vitest — unit + protocol + manifest-contract tests
+npm run generate:manifest  # regenerate src/tools/manifest.ts from @gitbook/api (CI checks drift)
 npm run test:coverage  # + v8 coverage with an 80% gate
 npm run build       # tsc → dist/ (+ chmod the bin)
 ```
@@ -200,10 +220,14 @@ src/
   gitbook/
     client.ts         typed wrapper over @gitbook/api (cursor pagination → {items,nextCursor})
     resilient-fetch.ts timeouts + retry/backoff + concurrency cap; injected as the client's fetch
-    import-url.ts     SSRF guard for import sourceUrl (http(s) only, no credentials)
+    import-url.ts     URL guard for server-side-fetch ops (http(s) only, no credentials)
     errors.ts         HTTP/transport error classification → safe messages
   tools/
-    read.ts write.ts  one registrar each; index.ts gates writes by read-only mode
+    manifest.ts       GENERATED tool surface (one row per API op; source of truth)
+    toolsets.ts       toolset keys + defaults
+    index.ts          manifest-driven registration under toolset/read-only/destructive gates
+    factory.ts        generic handler factory (every non-bespoke op)
+    bespoke.ts        the 11 grandfathered tools (hand-written handlers)
     shared.ts         ToolContext + result/guard helpers + annotation presets
   transports/
     stdio.ts http.ts  the two transports (http: sessions, rate limit, health, metrics)
