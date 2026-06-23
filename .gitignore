@@ -10,3 +10,14 @@ coverage/
 
 # Internal/working docs (production-readiness analysis, etc.) — not shipped or published
 docs/
+
+# Markdown docs are local-only except the README. CHANGELOG/CLAUDE/SECURITY stay
+# on disk (CLAUDE.md still loads for local Claude Code sessions) but are not pushed.
+*.md
+!README.md
+
+# Local-only / never commit
+.npmrc
+*.tgz
+.vscode/
+.idea/

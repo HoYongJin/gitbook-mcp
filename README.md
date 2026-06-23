@@ -8,20 +8,18 @@ content and drive a **change-request write workflow**, over **stdio** or
 Built on the official [`@gitbook/api`](https://www.npmjs.com/package/@gitbook/api)
 client and [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) 1.x.
 
-- **Full API coverage** — ~345 tools across 11 config-gated **toolsets** (default: `core` + `change-requests`; write/destructive tools gated by read-only mode + an opt-in).
-- **Resources** — pages addressable as `gitbook://{spaceId}/{pageId}`.
-- **Two transports** — stdio (local) and streamable HTTP (multi-session, bearer-gated).
-- **Resilient** — request timeouts, bounded retries with full-jitter backoff, rate-limit aware.
-- **Safe** — read-only mode, env-only token, secret redaction, localhost-bound HTTP.
+- **Full API coverage:** ~345 tools across 11 config-gated **toolsets**. The default (`core` + `change-requests`) keeps the surface small; write and destructive tools are gated by read-only mode plus an opt-in.
+- **Resources:** pages addressable as `gitbook://{spaceId}/{pageId}`.
+- **Two transports:** stdio (local) and streamable HTTP (multi-session, bearer-gated).
+- **Resilient:** request timeouts, bounded retries with full-jitter backoff, rate-limit handling.
+- **Safe:** read-only mode, env-only token, secret redaction, localhost-bound HTTP.
 
-> **Status:** full GitBook API coverage (~345 tools across 11 toolsets), with the
-> original 11 tools enabled by default. Tested with unit, MCP-protocol, and
-> manifest-contract tests. The **stdio** transport is ready for local
-> IDE/CLI use; the **HTTP** transport is hardened for hosted use — bearer auth,
-> DNS-rebinding protection, a session cap + idle reaper, per-IP rate limiting,
-> health/readiness probes, and Prometheus metrics. To publish: push to
-> `github.com/HoYongJin/gitbook-mcp`, ensure your npm account owns the `@hoyongjin`
-> scope, then create a GitHub release (CI publishes to npm with provenance).
+> **Status:** published as [`@hoyongjin/gitbook-mcp`](https://www.npmjs.com/package/@hoyongjin/gitbook-mcp)
+> (v2.0.0), with the original 11 tools enabled by default. Covered by unit,
+> MCP-protocol, and manifest-contract tests. The stdio transport suits local
+> IDE/CLI use. The HTTP transport adds bearer auth, DNS-rebinding protection, a
+> session cap with idle reaper, per-IP rate limiting, health/readiness probes, and
+> Prometheus metrics for hosted use.
 
 ---
 
@@ -31,12 +29,12 @@ GitBook's public API has **no direct "edit this page body" endpoint**
 (`createPage`/`updatePage` exist only as the GitBook Assistant's _internal_ tool
 names, not as REST methods). Content authoring goes through:
 
-1. **Change requests** — open a draft (`gitbook_create_change_request`), review, then `gitbook_merge_change_request` to publish.
-2. **Content import** — `gitbook_import_content` imports a **web page URL** into a space/change-request/page, AI-enhanced by default. This is the supported "write content" primitive. Imports are asynchronous, and GitBook exposes no status-poll endpoint.
-3. **Git Sync** — for fine-grained, paragraph-level authoring, connect the space to a Git repo and edit markdown there. _(Out of scope for this server; it is the right path if you need precise prose edits.)_
+1. **Change requests**: open a draft (`gitbook_create_change_request`), review, then `gitbook_merge_change_request` to publish.
+2. **Content import**: `gitbook_import_content` imports a **web page URL** into a space/change-request/page, AI-enhanced by default. This is the supported "write content" primitive. Imports are asynchronous, and GitBook exposes no status-poll endpoint.
+3. **Git Sync**: for fine-grained, paragraph-level authoring, connect the space to a Git repo and edit markdown there. _(Out of scope for this server; it is the right path if you need precise prose edits.)_
 
-So this server is **read-rich** with a **coarse, review-gated write** path. It
-cannot rewrite a specific paragraph via the API.
+So the server exposes many reads and a single coarse, review-gated write path. It
+cannot rewrite a specific paragraph through the API.
 
 ---
 
@@ -99,7 +97,7 @@ The token is **never** taken from a CLI argument.
 | `GITBOOK_ENDPOINT`                     | `https://api.gitbook.com` | API base URL.                                                                                                                          |
 | `GITBOOK_READONLY`                     | `false`                   | Hide all write/destructive tools when true.                                                                                            |
 | `GITBOOK_TOOLSETS`                     | `core,change-requests`    | Comma-separated toolsets to enable, or `all`. Unset/empty → the default two. Unknown key fails closed. See [Toolsets](#tools).         |
-| `GITBOOK_ALLOW_DESTRUCTIVE`            | `false`                   | Opt-in to register NEW destructive ops (deletes, unpublish, admin removals). The legacy `merge` tool is exempt.                        |
+| `GITBOOK_ALLOW_DESTRUCTIVE`            | `false`                   | Opt-in to register new destructive ops (deletes, unpublish, admin removals). The legacy `merge` tool is exempt.                        |
 | `GITBOOK_TRANSPORT`                    | `stdio`                   | `stdio` or `http`.                                                                                                                     |
 | `GITBOOK_HTTP_HOST`                    | `127.0.0.1`               | HTTP bind host.                                                                                                                        |
 | `GITBOOK_HTTP_PORT`                    | `3000`                    | HTTP port.                                                                                                                             |
@@ -122,15 +120,15 @@ CLI flags: `--stdio` / `--http` (transport), `--read-only`, `--toolsets <csv|all
 
 ## Tools
 
-The server covers the **full GitBook API** — ~345 tools — organized into **toolsets**
-you enable with `GITBOOK_TOOLSETS`. By default only **`core` + `change-requests`** are
-on (~89 tools), which keeps `tools/list` small and the model's tool selection sharp.
+The server covers the full GitBook API (~345 tools), organized into **toolsets**
+you enable with `GITBOOK_TOOLSETS`. By default only `core` + `change-requests` are
+on (~89 tools), so `tools/list` stays small and tool selection stays accurate.
 Set `GITBOOK_TOOLSETS=all` for everything, or list the ones you need
 (e.g. `GITBOOK_TOOLSETS=core,change-requests,sites`).
 
-Every tool is one API endpoint with its own input schema; read tools are always
-available, write tools need `!readOnly`, and NEW destructive tools (deletes, unpublish,
-admin removals) additionally need `GITBOOK_ALLOW_DESTRUCTIVE=true`.
+Every tool is one API endpoint with its own input schema. Read tools are always
+available, write tools need `!readOnly`, and new destructive tools (deletes, unpublish,
+admin removals) also need `GITBOOK_ALLOW_DESTRUCTIVE=true`.
 
 | Toolset           | Default | Scope                                                                     |
 | ----------------- | :-----: | ------------------------------------------------------------------------- |
@@ -161,7 +159,7 @@ List tools (`*_list_*`, `search`) accept a `body` with `limit`/`page` and return
 ## Resources
 
 Pages are exposed as resources at `gitbook://{spaceId}/{pageId}` (rendered as
-markdown). Enumeration is intentionally not provided — discover page ids via
+markdown). Enumeration is intentionally not provided; discover page ids via
 `gitbook_list_pages` / `gitbook_search`, then read by URI.
 
 ## Transports
@@ -169,18 +167,18 @@ markdown). Enumeration is intentionally not provided — discover page ids via
 - **stdio** (default): one server per process; the token stays in-process. Best
   for local IDE/CLI integrations.
 - **streamable HTTP** (`--http`): one MCP session per `mcp-session-id`. Binds to
-  `127.0.0.1`, enables DNS-rebinding protection (Host/Origin allow-lists), and —
-  when `GITBOOK_HTTP_AUTH_TOKEN` is set — requires a constant-time-compared bearer
-  token on every request. Binding to a non-loopback host **without** an auth token
-  is refused (fail-closed). Sessions are capped and idle-reaped; the `/mcp`
-  endpoint is per-IP rate-limited. Operational endpoints: `GET /healthz` `/livez`
-  `/readyz` (unauthenticated probes) and `GET /metrics` (Prometheus; bearer-gated
-  when an auth token is set). Behind a TLS-terminating reverse proxy, set
-  `GITBOOK_HTTP_TRUST_PROXY=true` **and** `GITBOOK_HTTP_ALLOWED_HOSTS=<your-public-host>`
-  — DNS-rebinding protection matches the exact `Host` header, so a proxied or
+  `127.0.0.1` and enables DNS-rebinding protection (Host/Origin allow-lists). When
+  `GITBOOK_HTTP_AUTH_TOKEN` is set, every request needs a constant-time-compared
+  bearer token. Binding to a non-loopback host **without** an auth token is refused
+  (fail-closed). Sessions are capped and idle-reaped; the `/mcp` endpoint is per-IP
+  rate-limited. Operational endpoints: `GET /healthz` `/livez` `/readyz`
+  (unauthenticated probes) and `GET /metrics` (Prometheus; bearer-gated when an auth
+  token is set). Behind a TLS-terminating reverse proxy, set
+  `GITBOOK_HTTP_TRUST_PROXY=true` **and** `GITBOOK_HTTP_ALLOWED_HOSTS=<your-public-host>`:
+  DNS-rebinding protection matches the exact `Host` header, so a proxied or
   non-loopback deployment (including the Docker image, which binds `0.0.0.0`) must
   add its public host(s) or every request is rejected with 403 `Invalid Host`. A
-  [`Dockerfile`](./Dockerfile) is provided. See [`SECURITY.md`](./SECURITY.md).
+  [`Dockerfile`](./Dockerfile) is provided.
 
 ```bash
 GITBOOK_TOKEN=… GITBOOK_HTTP_AUTH_TOKEN=… gitbook-mcp --http --port 3000
@@ -194,7 +192,7 @@ npm install
 npm run typecheck   # tsc on src + test
 npm run lint        # eslint
 npm run format      # prettier --write   (format:check verifies)
-npm test            # vitest — unit + protocol + manifest-contract tests
+npm test            # vitest: unit + protocol + manifest-contract tests
 npm run generate:manifest  # regenerate src/tools/manifest.ts from @gitbook/api (CI checks drift)
 npm run test:coverage  # + v8 coverage with an 80% gate
 npm run build       # tsc → dist/ (+ chmod the bin)
@@ -232,9 +230,6 @@ src/
   transports/
     stdio.ts http.ts  the two transports (http: sessions, rate limit, health, metrics)
 ```
-
-For agent-facing contributor conventions and the dependency gotchas below, see
-[`CLAUDE.md`](./CLAUDE.md).
 
 ### Notes / gotchas (pinned to @gitbook/api 0.183.0)
 
