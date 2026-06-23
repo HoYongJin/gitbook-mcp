@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-06-23
+
+Re-released through CI with **OIDC trusted publishing** (no long-lived token) and a
+signed **provenance** attestation — 1.0.0 was bootstrapped with a local publish and
+is unsigned. **No functional changes**; the code is identical to 1.0.0.
+
 ## [1.0.0] - 2026-06-23
 
 First public release: an MCP server for GitBook exposing **7 read tools** and a
@@ -53,4 +59,5 @@ First public release: an MCP server for GitBook exposing **7 read tools** and a
 > The CI publish job runs on a GitHub Release and requires the `@hoyongjin` scope to
 > be owned by the publishing npm account and an `NPM_TOKEN` secret in the repo.
 
+[1.0.1]: https://github.com/HoYongJin/gitbook-mcp/releases/tag/v1.0.1
 [1.0.0]: https://github.com/HoYongJin/gitbook-mcp/releases/tag/v1.0.0
