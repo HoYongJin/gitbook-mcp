@@ -20,7 +20,9 @@
     "esModuleInterop": true,
     "declaration": true,
     "declarationMap": false,
-    "sourceMap": true,
+    // No .js.map in the published build: the package ships dist/ but not src/, so
+    // emitted source maps would be dangling (point at files consumers never get).
+    "sourceMap": false,
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true

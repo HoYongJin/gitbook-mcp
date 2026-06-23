@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded PR runs; never cancel main/release runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: build & test (node ${{ matrix.node }})
@@ -25,11 +30,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
       - run: npm run build
-      - run: npm test
+      - run: npm run test:coverage
       # Guards tracked source against in-pipeline mutation (formatters, codegen)
       # and lockfile drift. dist/ is gitignored and built fresh, so it is not
       # (and cannot be) checked here.
@@ -53,6 +59,15 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
       - run: npm ci
+      - name: Verify package.json version matches the release tag
+        run: |
+          PKG="$(node -p "require('./package.json').version")"
+          TAG="${{ github.event.release.tag_name }}"
+          TAG="${TAG#v}"
+          if [ "$PKG" != "$TAG" ]; then
+            echo "::error::package.json version ($PKG) does not match release tag (${{ github.event.release.tag_name }})"
+            exit 1
+          fi
       - run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

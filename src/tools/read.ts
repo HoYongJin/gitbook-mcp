@@ -1,6 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type ToolContext, jsonResult, errorResult, guard, READ_ANNOTATIONS } from "./shared.js";
+import {
+  type ToolContext,
+  jsonResult,
+  errorResult,
+  guard,
+  READ_ANNOTATIONS,
+  ToolInputError,
+} from "./shared.js";
 
 const limit = z
   .number()
@@ -120,11 +127,14 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): string[]
     },
     guard(ctx, "gitbook_search", async ({ query, orgId, spaceId, limit, cursor }) => {
       if (!orgId && !spaceId) {
-        return errorResult(new Error("Provide either orgId or spaceId."), ctx.config.token);
+        return errorResult(
+          new ToolInputError("Provide either orgId or spaceId."),
+          ctx.config.token,
+        );
       }
       if (orgId && spaceId) {
         return errorResult(
-          new Error("Provide only one of orgId or spaceId, not both."),
+          new ToolInputError("Provide only one of orgId or spaceId, not both."),
           ctx.config.token,
         );
       }

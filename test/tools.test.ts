@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { registerTools } from "../src/tools/index.js";
 import type { ToolContext } from "../src/tools/shared.js";
-import { makeConfig, makeLogger, makeMockClient } from "./helpers.js";
+import { type ClientOverrides, makeConfig, makeLogger, makeMockClient } from "./helpers.js";
 
 interface Captured {
   config: { annotations?: ToolAnnotations };
@@ -21,12 +21,9 @@ function captureServer() {
   return { server, tools };
 }
 
-function ctxWith(
-  client: Partial<ReturnType<typeof makeMockClient>>,
-  env: Record<string, string> = {},
-): ToolContext {
+function ctxWith(client: ClientOverrides = {}, env: Record<string, string> = {}): ToolContext {
   return {
-    gitbook: makeMockClient(client as never),
+    gitbook: makeMockClient(client),
     logger: makeLogger(),
     config: makeConfig(env),
   };
@@ -94,9 +91,17 @@ describe("tool handlers", () => {
 
     const neither = await search({ query: "x" });
     expect(neither.isError).toBe(true);
+    // The validation guidance must REACH the model verbatim — not be flattened to
+    // the generic "[unknown] The GitBook API request failed." (regression: plain
+    // Error messages were swallowed by classifyError's unknown fallback).
+    expect((neither.content?.[0] as { text: string }).text).toMatch(
+      /Provide either orgId or spaceId/,
+    );
+    expect((neither.content?.[0] as { text: string }).text).not.toMatch(/unknown/i);
 
     const both = await search({ query: "x", orgId: "o1", spaceId: "s1" });
     expect(both.isError).toBe(true);
+    expect((both.content?.[0] as { text: string }).text).toMatch(/only one of orgId or spaceId/);
 
     await search({ query: "x", orgId: "o1" });
     expect(searchOrganization).toHaveBeenCalledWith("o1", "x", {
@@ -118,5 +123,68 @@ describe("tool handlers", () => {
     expect(res.isError).toBe(true);
     expect(res.content?.[0]).toMatchObject({ type: "text" });
     expect((res.content?.[0] as { text: string }).text).toMatch(/\[500 server\]/);
+  });
+});
+
+describe("write tool handlers", () => {
+  it("gitbook_create_change_request forwards args and returns the CR", async () => {
+    const createChangeRequest = vi.fn(async () => ({ id: "cr1" }));
+    const { server, tools } = captureServer();
+    registerTools(server, ctxWith({ createChangeRequest }));
+    const res = await tools
+      .get("gitbook_create_change_request")!
+      .handler({ spaceId: "s1", subject: "x" });
+    expect(createChangeRequest).toHaveBeenCalledWith("s1", "x");
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({ id: "cr1" });
+  });
+
+  it("gitbook_import_content forwards args to the client", async () => {
+    const importContent = vi.fn(async () => ({ id: "run1", status: "pending" }));
+    const { server, tools } = captureServer();
+    registerTools(server, ctxWith({ importContent }));
+    const args = { orgId: "o1", spaceId: "s1", sourceUrl: "https://example.com/x" };
+    const res = await tools.get("gitbook_import_content")!.handler(args);
+    expect(importContent).toHaveBeenCalledWith(args);
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({ id: "run1", status: "pending" });
+  });
+
+  it("gitbook_merge_change_request merges and returns the revision result", async () => {
+    const mergeChangeRequest = vi.fn(async () => ({ revision: "r1", result: "merge" }));
+    const { server, tools } = captureServer();
+    registerTools(server, ctxWith({ mergeChangeRequest }));
+    const res = await tools
+      .get("gitbook_merge_change_request")!
+      .handler({ spaceId: "s1", changeRequestId: "cr1" });
+    expect(mergeChangeRequest).toHaveBeenCalledWith("s1", "cr1");
+    expect(res.structuredContent).toEqual({ revision: "r1", result: "merge" });
+    expect(res.isError).toBeFalsy();
+  });
+
+  it("flags a merge that returns result:'conflicts' as isError (it did NOT publish)", async () => {
+    const mergeChangeRequest = vi.fn(async () => ({ revision: "r1", result: "conflicts" }));
+    const { server, tools } = captureServer();
+    registerTools(server, ctxWith({ mergeChangeRequest }));
+    const res = await tools
+      .get("gitbook_merge_change_request")!
+      .handler({ spaceId: "s1", changeRequestId: "cr1" });
+    expect(res.isError).toBe(true);
+    expect((res.content?.[0] as { text: string }).text).toMatch(/did NOT publish|conflicts/i);
+    // The payload is still surfaced so the model can see the revision/state.
+    expect(res.structuredContent).toEqual({ revision: "r1", result: "conflicts" });
+  });
+
+  it("surfaces a client write error as a clean isError result", async () => {
+    const mergeChangeRequest = vi.fn(async () => {
+      throw { name: "GitBookAPIError", code: 409, errorMessage: "already merged" };
+    });
+    const { server, tools } = captureServer();
+    registerTools(server, ctxWith({ mergeChangeRequest }));
+    const res = await tools
+      .get("gitbook_merge_change_request")!
+      .handler({ spaceId: "s1", changeRequestId: "cr1" });
+    expect(res.isError).toBe(true);
+    expect((res.content?.[0] as { text: string }).text).toMatch(/\[409 conflict\]/);
   });
 });

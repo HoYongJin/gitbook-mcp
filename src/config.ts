@@ -24,13 +24,36 @@ export interface Config {
     readonly port: number;
     /** Optional bearer token required on the HTTP transport (undefined = none). */
     readonly authToken: string | undefined;
+    /** Hard cap on concurrent MCP sessions; new initializes past it are rejected (503). */
+    readonly maxSessions: number;
+    /** Idle session time-to-live in ms; sessions idle longer are reaped. */
+    readonly sessionIdleTtlMs: number;
+    /** Absolute session lifetime in ms; sessions older than this are reaped regardless of activity. */
+    readonly sessionMaxLifetimeMs: number;
+    /** Trust X-Forwarded-* (set true only behind a trusted reverse proxy). */
+    readonly trustProxy: boolean;
+    /**
+     * Extra entries appended to the DNS-rebinding Host allow-list, matched against
+     * the full incoming `Host` header (e.g. "mcp.example.com" or "mcp.example.com:8080").
+     * REQUIRED for proxied/non-loopback access: the derived list only covers the
+     * bind host + loopback, so a public hostname must be added here or every
+     * request is rejected with 403 "Invalid Host header".
+     */
+    readonly allowedHosts: readonly string[];
+    /** Extra entries appended to the DNS-rebinding Origin allow-list (e.g. "https://mcp.example.com"). */
+    readonly allowedOrigins: readonly string[];
+    readonly rateLimit: {
+      readonly windowMs: number;
+      /** Max requests per window per client IP; 0 disables rate limiting. */
+      readonly max: number;
+    };
   };
   readonly logLevel: LogLevel;
   readonly request: {
     readonly timeoutMs: number;
     readonly maxRetries: number;
-    /** Safety cap on auto-pagination loops. */
-    readonly maxPages: number;
+    /** Max concurrent outbound GitBook requests per instance (bounds initiation→headers, not body transfer). */
+    readonly maxConcurrency: number;
   };
 }
 
@@ -44,11 +67,24 @@ const boolish = z.union([z.boolean(), z.string()]).transform((v) => {
   return ["1", "true", "yes", "on"].includes(v.trim().toLowerCase());
 });
 
+/** Split a comma-separated env value into a trimmed, non-empty list. */
+const csv = (v: string | undefined): string[] =>
+  v
+    ? v
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+    : [];
+
 const EnvSchema = z.object({
   GITBOOK_TOKEN: z
     .string({ message: "GITBOOK_TOKEN is required" })
     .trim()
-    .min(1, "GITBOOK_TOKEN must not be empty"),
+    // Floor matches redactSecret's >=6 guard (logger.ts) so EVERY accepted token
+    // is always redactable — there is no length window where the literal token
+    // would pass config yet be exempt from log/error scrubbing. Real GitBook
+    // tokens are far longer (gb_api_… + 40+ chars), so this rejects nothing real.
+    .min(6, "GITBOOK_TOKEN looks too short to be a valid GitBook token"),
   GITBOOK_ENDPOINT: z.string().url().default("https://api.gitbook.com"),
   GITBOOK_USER_AGENT: z.string().min(1).optional(),
   GITBOOK_READONLY: boolish.default(false),
@@ -56,10 +92,23 @@ const EnvSchema = z.object({
   GITBOOK_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
   GITBOOK_HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   GITBOOK_HTTP_AUTH_TOKEN: z.string().min(1).optional(),
+  GITBOOK_HTTP_MAX_SESSIONS: z.coerce.number().int().min(1).max(100000).default(256),
+  GITBOOK_HTTP_SESSION_TTL_MS: z.coerce.number().int().min(1000).max(86400000).default(300000),
+  GITBOOK_HTTP_SESSION_MAX_LIFETIME_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(86400000)
+    .default(3600000),
+  GITBOOK_HTTP_TRUST_PROXY: boolish.default(false),
+  GITBOOK_HTTP_ALLOWED_HOSTS: z.string().optional(),
+  GITBOOK_HTTP_ALLOWED_ORIGINS: z.string().optional(),
+  GITBOOK_HTTP_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
+  GITBOOK_HTTP_RATE_LIMIT_MAX: z.coerce.number().int().min(0).max(1000000).default(120),
   GITBOOK_LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   GITBOOK_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
   GITBOOK_MAX_RETRIES: z.coerce.number().int().min(0).max(10).default(5),
-  GITBOOK_MAX_PAGES: z.coerce.number().int().min(1).max(1000).default(20),
+  GITBOOK_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(8),
 });
 
 /** CLI flags that override env (transport selection + read-only safety). */
@@ -112,12 +161,22 @@ export function loadConfig(
       host: e.GITBOOK_HTTP_HOST,
       port: overrides.port ?? e.GITBOOK_HTTP_PORT,
       authToken: e.GITBOOK_HTTP_AUTH_TOKEN,
+      maxSessions: e.GITBOOK_HTTP_MAX_SESSIONS,
+      sessionIdleTtlMs: e.GITBOOK_HTTP_SESSION_TTL_MS,
+      sessionMaxLifetimeMs: e.GITBOOK_HTTP_SESSION_MAX_LIFETIME_MS,
+      trustProxy: e.GITBOOK_HTTP_TRUST_PROXY,
+      allowedHosts: Object.freeze(csv(e.GITBOOK_HTTP_ALLOWED_HOSTS)),
+      allowedOrigins: Object.freeze(csv(e.GITBOOK_HTTP_ALLOWED_ORIGINS)),
+      rateLimit: Object.freeze({
+        windowMs: e.GITBOOK_HTTP_RATE_LIMIT_WINDOW_MS,
+        max: e.GITBOOK_HTTP_RATE_LIMIT_MAX,
+      }),
     }),
     logLevel: e.GITBOOK_LOG_LEVEL,
     request: Object.freeze({
       timeoutMs: e.GITBOOK_TIMEOUT_MS,
       maxRetries: e.GITBOOK_MAX_RETRIES,
-      maxPages: e.GITBOOK_MAX_PAGES,
+      maxConcurrency: e.GITBOOK_MAX_CONCURRENCY,
     }),
   });
 }

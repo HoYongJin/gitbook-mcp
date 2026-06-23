@@ -4,27 +4,53 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-06-23
 
-## [1.0.0] - 2026-06-12
+First public release: an MCP server for GitBook exposing **7 read tools** and a
+**4-tool change-request write workflow** plus a page resource, over **stdio** or
+**Streamable HTTP**. Built on `@gitbook/api` 0.183 and `@modelcontextprotocol/sdk`
+1.29; 103 unit/protocol tests, and verified end-to-end against the built artifact.
 
 ### Added
 
-- Initial release. MCP server for GitBook built on `@gitbook/api` and
-  `@modelcontextprotocol/sdk` 1.x.
 - **Read tools:** `gitbook_whoami`, `gitbook_list_orgs`, `gitbook_list_spaces`,
-  `gitbook_get_space`, `gitbook_list_pages`, `gitbook_get_page`
-  (markdown/document), `gitbook_search` (org- or space-scoped).
+  `gitbook_get_space`, `gitbook_list_pages`, `gitbook_get_page` (markdown or
+  structured document), `gitbook_search` (org- or space-scoped — exactly one).
 - **Change-request write tools:** `gitbook_create_change_request`,
-  `gitbook_import_content`, `gitbook_comment_change_request`,
-  `gitbook_merge_change_request` (gated off in read-only mode).
-- **Resources:** GitBook pages exposed at `gitbook://{spaceId}/{pageId}`.
-- **Transports:** stdio (default) and Streamable HTTP (multi-session, bearer
-  auth, DNS-rebinding protection, localhost bind).
-- **Resilience:** per-request timeouts and bounded retries with full-jitter
-  backoff; honors `Retry-After` and `X-RateLimit-Reset` on 429.
-- **Safety:** read-only mode, token read from the environment only, secret
-  redaction in logs, cursor pagination passthrough.
+  `gitbook_import_content` (web-URL import; http(s)-only, embedded-credential
+  guard), `gitbook_comment_change_request`, and `gitbook_merge_change_request`
+  (destructive — a `result:"conflicts"` outcome is surfaced as an error because it
+  does not publish). Write tools are **not registered** in read-only mode, so they
+  never appear in `tools/list`.
+- **Resource:** GitBook pages at `gitbook://{spaceId}/{pageId}` (markdown), with the
+  same error-classification + token-redaction guarantees as the tools.
+- **Transports:** stdio (default, local) and Streamable HTTP — per-session
+  server/transport; constant-time bearer auth; DNS-rebinding protection with a
+  configurable public-host allow-list (`GITBOOK_HTTP_ALLOWED_HOSTS` /
+  `GITBOOK_HTTP_ALLOWED_ORIGINS`); loopback-bound by default and fail-closed on a
+  non-loopback bind without an auth token; a bounded session store (cap + idle and
+  absolute-lifetime reapers); per-IP rate limiting; `/healthz` `/livez` `/readyz`
+  probes; and a bearer-gated Prometheus `/metrics`.
+- **Resilience:** per-request timeouts, bounded retries with full-jitter backoff,
+  `Retry-After` / `X-RateLimit-Reset` honored on 429 **and** 5xx, an outbound
+  concurrency limiter, and **idempotency-aware retries** (5xx/timeout retries are
+  suppressed for non-idempotent writes to avoid duplicate change requests, comments,
+  or import runs).
+- **Security:** token read from the environment only (never `argv`); secret
+  redaction across logs, error messages, and tool/resource results; read-only mode;
+  and a token-length floor that keeps every accepted token redactable.
+- **Observability:** in-process Prometheus metrics (tool calls/errors, fetch
+  retries, rate-limit hits, active sessions, resource reads); request-correlation
+  ids stamped on every log line via AsyncLocalStorage; info-level audit logs for
+  write/destructive tools. Logs are JSON to **stderr only** (stdout is the protocol).
+- **Packaging / CI:** npm provenance (`--provenance` + `id-token`) with a resolvable
+  `repository`; a `files` allowlist with no shipped source maps; a release-tag ==
+  `package.json` version guard before publish; Node 20/22 CI
+  (typecheck → lint → format → build → coverage gate → `npm audit`); Dependabot;
+  CodeQL; and a Dockerfile for the HTTP transport.
 
-[Unreleased]: https://example.com/compare/v1.0.0...HEAD
-[1.0.0]: https://example.com/releases/tag/v1.0.0
+> Published as `@hoyongjin/gitbook-mcp` from `github.com/HoYongJin/gitbook-mcp`.
+> The CI publish job runs on a GitHub Release and requires the `@hoyongjin` scope to
+> be owned by the publishing npm account and an `NPM_TOKEN` secret in the repo.
+
+[1.0.0]: https://github.com/HoYongJin/gitbook-mcp/releases/tag/v1.0.0

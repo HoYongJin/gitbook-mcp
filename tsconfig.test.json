@@ -2,7 +2,13 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    // noEmit, so rootDir only scopes the program — widen it to cover test/ too.
+    "rootDir": "."
   },
+  // The base config excludes "test"; `exclude` is inherited and would otherwise
+  // cancel the test glob below, so we override it. (Without this, `tsc -p
+  // tsconfig.test.json` silently type-checks only src/ and never the tests.)
+  "exclude": ["node_modules", "dist"],
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

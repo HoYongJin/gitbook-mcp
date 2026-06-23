@@ -14,6 +14,7 @@ import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { SERVER_VERSION } from "../version.js";
 import { createResilientFetch } from "./resilient-fetch.js";
+import { assertSafeImportUrl } from "./import-url.js";
 
 /** A single page of a cursor-paginated GitBook list. */
 export interface Page<T> {
@@ -65,6 +66,7 @@ export class GitBookClient {
           fetch: createResilientFetch({
             timeoutMs: config.request.timeoutMs,
             maxRetries: config.request.maxRetries,
+            maxConcurrency: config.request.maxConcurrency,
             logger: logger.child({ component: "gitbook-fetch" }),
           }),
         },
@@ -146,8 +148,9 @@ export class GitBookClient {
   async importContent(params: ImportContentParams): Promise<ContentImportRun> {
     return (
       await this.api.org.startImportRun(params.orgId, {
-        // GitBook's `URL` type is a string alias; normalize + validate via URL().
-        source: { type: "website", url: new URL(params.sourceUrl).toString() },
+        // Scheme/credential validation + normalize: http(s) only, reject embedded
+        // credentials. (Internal-target/SSRF protection is GitBook-side; it performs the fetch.)
+        source: { type: "website", url: assertSafeImportUrl(params.sourceUrl) },
         target: {
           space: params.spaceId,
           changeRequest: params.changeRequestId,

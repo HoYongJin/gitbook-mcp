@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { classifyError, describeError } from "../src/gitbook/errors.js";
+import { ImportUrlError } from "../src/gitbook/import-url.js";
 
 function apiError(code: number, errorMessage = "boom") {
   return { name: "GitBookAPIError", code, errorMessage };
@@ -30,6 +31,24 @@ describe("classifyError", () => {
   it("classifies fetch network failures", () => {
     const netErr = Object.assign(new TypeError("fetch failed"));
     expect(classifyError(netErr)).toMatchObject({ kind: "network", retryable: true });
+  });
+
+  it("classifies our ImportUrlError as a validation error with its message", () => {
+    const c = classifyError(new ImportUrlError('sourceUrl must use http(s); got scheme "file".'));
+    expect(c).toMatchObject({ kind: "validation", retryable: false });
+    expect(c.message).toContain("http(s)");
+  });
+
+  it("classifies a ToolInputError as validation, preserving its message", () => {
+    // Duck-typed by name (same as ImportUrlError) — a deliberate tool-input guard
+    // message must reach the model verbatim, not be flattened to 'unknown'.
+    const err = Object.assign(new Error("Provide either orgId or spaceId."), {
+      name: "ToolInputError",
+    });
+    const c = classifyError(err);
+    expect(c).toMatchObject({ kind: "validation", retryable: false });
+    expect(c.message).toBe("Provide either orgId or spaceId.");
+    expect(describeError(err)).toBe("[validation] Provide either orgId or spaceId.");
   });
 
   it("falls back to unknown for arbitrary errors", () => {

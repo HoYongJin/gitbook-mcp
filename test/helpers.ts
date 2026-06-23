@@ -20,7 +20,15 @@ export function makeLogger(): Logger {
   return logger;
 }
 
+/**
+ * Override map for a stub GitBookClient: keys are constrained to real method
+ * names (typo protection) but values are loose, so tests can return partial
+ * fixtures (e.g. `{ id, markdown }`) without constructing a full `@gitbook/api`
+ * type.
+ */
+export type ClientOverrides = Partial<Record<keyof GitBookClient, unknown>>;
+
 /** A GitBookClient whose methods are stubbed; cast so tests can inject it. */
-export function makeMockClient(overrides: Partial<GitBookClient> = {}): GitBookClient {
+export function makeMockClient(overrides: ClientOverrides = {}): GitBookClient {
   return overrides as unknown as GitBookClient;
 }

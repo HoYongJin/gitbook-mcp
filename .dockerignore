@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.git
+.github
+docs
+test
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+*.tsbuildinfo

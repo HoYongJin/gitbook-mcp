@@ -52,6 +52,50 @@ describe("createResilientFetch", () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 
+  // Idempotency: a 5xx/timeout may arrive after a non-idempotent write already
+  // applied, so POST/PATCH must NOT be replayed on those (only on 429, which is
+  // rejected before processing). Reads (GET, the default) keep retrying.
+  it("does NOT retry a non-idempotent POST on 5xx (avoids duplicate writes)", async () => {
+    const fetchImpl = vi.fn(async () => resp(500));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/", { method: "POST" });
+    expect(r.status).toBe(500);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("does NOT retry a non-idempotent POST on a transport/timeout error", async () => {
+    const abort = Object.assign(new Error("timeout"), { name: "AbortError" });
+    const fetchImpl = vi.fn().mockRejectedValue(abort);
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    await expect(f("https://x/", { method: "POST" })).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("DOES retry a POST on 429 (rate-limited, not yet processed)", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(resp(429, { "retry-after": "1" }))
+      .mockResolvedValueOnce(resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/", { method: "POST" });
+    expect(r.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledWith(1000);
+  });
+
+  it("honors Retry-After on a 503 for an idempotent GET (not just 429)", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(resp(503, { "retry-after": "2" }))
+      .mockResolvedValueOnce(resp(200));
+    const { f, sleep } = build(fetchImpl as unknown as typeof fetch);
+    const r = await f("https://x/");
+    expect(r.status).toBe(200);
+    expect(sleep).toHaveBeenCalledWith(2000);
+  });
+
   it("honors Retry-After (seconds) on 429", async () => {
     const fetchImpl = vi
       .fn()
@@ -127,5 +171,35 @@ describe("createResilientFetch", () => {
     const { f } = build(fetchImpl as unknown as typeof fetch, { maxRetries: 1 });
     await expect(f("https://x/")).rejects.toThrow();
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  // Regression: with a concurrency limiter, a request that waits in the queue
+  // must NOT burn its per-attempt timeout budget while queued — the timeout
+  // should only start once the request actually reaches the network.
+  it("does not consume the timeout budget while queued behind a busy slot", async () => {
+    let call = 0;
+    const secondSignalAbortedAtStart: boolean[] = [];
+    const fetchImpl = vi.fn(async (_input: unknown, init?: { signal?: AbortSignal }) => {
+      call++;
+      if (call === 1) {
+        // First request holds the only slot well past the 50ms timeout window.
+        await new Promise((r) => setTimeout(r, 150));
+        return resp(200);
+      }
+      // Second (queued) request: record whether its signal was already aborted
+      // by the time it actually starts fetching.
+      secondSignalAbortedAtStart.push(init?.signal?.aborted ?? false);
+      return resp(200);
+    });
+    const f = createResilientFetch({
+      timeoutMs: 50,
+      maxRetries: 0,
+      maxConcurrency: 1,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [r1, r2] = await Promise.all([f("https://x/a"), f("https://x/b")]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(secondSignalAbortedAtStart).toEqual([false]); // not pre-aborted by the queue wait
   });
 });

@@ -7,3 +7,6 @@ coverage/
 *.log
 .DS_Store
 *.tsbuildinfo
+
+# Internal/working docs (production-readiness analysis, etc.) — not shipped or published
+docs/

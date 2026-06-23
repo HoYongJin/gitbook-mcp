@@ -1,5 +1,5 @@
 {
-  "name": "@jhy/gitbook-mcp",
+  "name": "@hoyongjin/gitbook-mcp",
   "version": "1.0.0",
   "description": "Model Context Protocol server for GitBook — read content and drive a change-request write workflow over stdio or streamable HTTP.",
   "keywords": [
@@ -12,6 +12,14 @@
   ],
   "license": "MIT",
   "author": "JHY",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HoYongJin/gitbook-mcp.git"
+  },
+  "homepage": "https://github.com/HoYongJin/gitbook-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/HoYongJin/gitbook-mcp/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -26,7 +34,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && shx chmod +x dist/index.js",
+    "build": "shx rm -rf dist && tsc -p tsconfig.json && shx chmod +x dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write .",

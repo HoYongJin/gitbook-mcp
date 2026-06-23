@@ -7,6 +7,10 @@ import {
   WRITE_ANNOTATIONS,
   DESTRUCTIVE_ANNOTATIONS,
 } from "./shared.js";
+import { isSafeImportUrl } from "../gitbook/import-url.js";
+
+/** Audit write/destructive tools at info level (invoke + ok lines). */
+const AUDIT = { audit: true } as const;
 
 /**
  * Register the change-request write tools. Only call this when NOT in read-only
@@ -26,8 +30,12 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): string[
       },
       annotations: WRITE_ANNOTATIONS,
     },
-    guard(ctx, "gitbook_create_change_request", async ({ spaceId, subject }) =>
-      jsonResult(await ctx.gitbook.createChangeRequest(spaceId, subject)),
+    guard(
+      ctx,
+      "gitbook_create_change_request",
+      async ({ spaceId, subject }) =>
+        jsonResult(await ctx.gitbook.createChangeRequest(spaceId, subject)),
+      AUDIT,
     ),
   );
 
@@ -40,7 +48,13 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): string[
       inputSchema: {
         orgId: z.string().describe("Organization id that owns the space."),
         spaceId: z.string().describe("Target space id."),
-        sourceUrl: z.string().url().describe("Public URL of the page to import as content."),
+        sourceUrl: z
+          .string()
+          .url()
+          .refine(isSafeImportUrl, {
+            message: "sourceUrl must be an http(s) URL with no embedded credentials.",
+          })
+          .describe("Public http(s) URL of the page to import as content (no credentials)."),
         changeRequestId: z
           .string()
           .optional()
@@ -52,8 +66,11 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): string[
       },
       annotations: WRITE_ANNOTATIONS,
     },
-    guard(ctx, "gitbook_import_content", async (args) =>
-      jsonResult(await ctx.gitbook.importContent(args)),
+    guard(
+      ctx,
+      "gitbook_import_content",
+      async (args) => jsonResult(await ctx.gitbook.importContent(args)),
+      AUDIT,
     ),
   );
 
@@ -70,8 +87,12 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): string[
       },
       annotations: WRITE_ANNOTATIONS,
     },
-    guard(ctx, "gitbook_comment_change_request", async ({ spaceId, changeRequestId, body, page }) =>
-      jsonResult(await ctx.gitbook.commentOnChangeRequest(spaceId, changeRequestId, body, page)),
+    guard(
+      ctx,
+      "gitbook_comment_change_request",
+      async ({ spaceId, changeRequestId, body, page }) =>
+        jsonResult(await ctx.gitbook.commentOnChangeRequest(spaceId, changeRequestId, body, page)),
+      AUDIT,
     ),
   );
 
@@ -87,8 +108,31 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): string[
       },
       annotations: DESTRUCTIVE_ANNOTATIONS,
     },
-    guard(ctx, "gitbook_merge_change_request", async ({ spaceId, changeRequestId }) =>
-      jsonResult(await ctx.gitbook.mergeChangeRequest(spaceId, changeRequestId)),
+    guard(
+      ctx,
+      "gitbook_merge_change_request",
+      async ({ spaceId, changeRequestId }) => {
+        const merge = await ctx.gitbook.mergeChangeRequest(spaceId, changeRequestId);
+        // GitBook returns HTTP 200 with result:"conflicts" when it could NOT merge
+        // — the change request is NOT published. Flag it as an error so the model
+        // never mistakes this no-op for a successful publish of the live docs.
+        if (merge.result === "conflicts") {
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  "Merge did NOT publish: the change request has conflicts and remains open. " +
+                  `Resolve them in GitBook, then retry.\n${JSON.stringify(merge, null, 2)}`,
+              },
+            ],
+            structuredContent: merge,
+            isError: true,
+          };
+        }
+        return jsonResult(merge);
+      },
+      AUDIT,
     ),
   );
 

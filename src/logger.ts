@@ -1,4 +1,5 @@
 import type { LogLevel } from "./config.js";
+import { getRequestContext } from "./request-context.js";
 
 /**
  * Minimal structured logger. Writes one JSON object per line to STDERR.
@@ -25,7 +26,11 @@ export interface Logger {
   child(bindings: LogFields): Logger;
 }
 
-/** Scrub a literal secret (the token) out of a string. Shared with the tool/error path. */
+/**
+ * Scrub a literal secret (the token) out of a string. Shared with the tool/error
+ * path. The >=6 floor avoids masking trivially-short substrings; config enforces
+ * the same minimum on GITBOOK_TOKEN so an accepted token is never below it.
+ */
 export function redactSecret(value: string, secret: string | undefined): string {
   if (secret && secret.length >= 6 && value.includes(secret)) {
     return value.split(secret).join("[REDACTED]");
@@ -57,11 +62,17 @@ class StderrLogger implements Logger {
 
   private emit(level: LogLevel, msg: string, fields?: LogFields): void {
     if (LEVEL_ORDER[level] < LEVEL_ORDER[this.minLevel]) return;
+    // Stamp the active request correlation (requestId/tool) so a tool call and
+    // the GitBook fetch lines it spawns share an id. Explicit fields win.
+    const reqCtx = getRequestContext();
     const record = {
       level,
       time: new Date().toISOString(),
       name: "gitbook-mcp",
       msg,
+      ...(reqCtx
+        ? { requestId: reqCtx.requestId, ...(reqCtx.tool ? { tool: reqCtx.tool } : {}) }
+        : {}),
       ...this.bindings,
       ...fields,
     };

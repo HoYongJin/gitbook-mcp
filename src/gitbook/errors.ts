@@ -90,6 +90,13 @@ export function classifyError(err: unknown): ClassifiedError {
   }
 
   if (err instanceof Error) {
+    // Our own deliberate validation errors (import-URL guard; tool input guards
+    // like search's orgId/spaceId mutual-exclusion). Preserve their message —
+    // these are written FOR the model and must reach it verbatim, not be flattened
+    // to the generic "unknown" string.
+    if (err.name === "ImportUrlError" || err.name === "ToolInputError") {
+      return { kind: "validation", status: undefined, message: err.message, retryable: false };
+    }
     // AbortError from our timeout controller.
     if (err.name === "AbortError" || err.name === "TimeoutError") {
       return { kind: "timeout", status: undefined, message: FRIENDLY.timeout, retryable: true };
