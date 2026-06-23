@@ -58,6 +58,8 @@ jobs:
           node-version: 22.x
           registry-url: https://registry.npmjs.org
           cache: npm
+      # OIDC trusted publishing requires npm >= 11.5.1; ubuntu runners ship older.
+      - run: npm install -g npm@latest
       - run: npm ci
       - name: Verify package.json version matches the release tag
         run: |
@@ -68,6 +70,7 @@ jobs:
             echo "::error::package.json version ($PKG) does not match release tag (${{ github.event.release.tag_name }})"
             exit 1
           fi
-      - run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Tokenless: authenticates via OIDC trusted publishing (needs id-token: write
+      # above + a Trusted Publisher configured for this repo/workflow on npmjs.com).
+      # publishConfig (package.json) sets access:public + provenance:true.
+      - run: npm publish
