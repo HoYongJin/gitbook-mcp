@@ -48,7 +48,7 @@
     "prepublishOnly": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
-    "@gitbook/api": "0.183.0",
+    "@gitbook/api": "0.199.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "express": "^5.2.1",
     "zod": "^4.4.3"
